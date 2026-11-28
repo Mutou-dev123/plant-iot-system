@@ -363,6 +363,24 @@ def build_daily_weather(start_at, end_at):
 
     return weather_by_day
 
+# 3日ごとの水やり後に土壌raw値が湿潤側から乾燥側へ戻る値を計算する。
+def calculate_soil_raw(start_at, measured_at):
+    first_watering_at = start_at + timedelta(days=1, hours=9)
+
+    if measured_at < first_watering_at:
+        elapsed_days = (measured_at - start_at).total_seconds() / 86400
+        return 1750 + elapsed_days * 30
+
+    watering_interval = timedelta(days=3)
+    elapsed_since_first_watering = measured_at - first_watering_at
+    watering_number = elapsed_since_first_watering // watering_interval
+    last_watering_at = first_watering_at + watering_interval * watering_number
+    days_since_watering = (
+        measured_at - last_watering_at
+    ).total_seconds() / 86400
+
+    return 800 + days_since_watering * 400
+
 # 1回分のraw値を生成し、変換済みの値とともにログオブジェクトを作る。
 def build_sample_sensor_log(device, device_spec, plant, start_at, measured_at, rng, weather_by_day, sensor_state):
     local_time = measured_at.astimezone(JAPAN_TZ)
@@ -439,12 +457,11 @@ def build_sample_sensor_log(device, device_spec, plant, start_at, measured_at, r
         1,
     )
 
-    elapsed_days = (measured_at - start_at).total_seconds() / 86400
     soil_raw = int(max(
         500,
         min(
             2550,
-            1770 + elapsed_days * 30
+            calculate_soil_raw(start_at, measured_at)
             + sensor_state["soil_offset"]
             + rng.gauss(0, 3),
         ),
@@ -453,12 +470,28 @@ def build_sample_sensor_log(device, device_spec, plant, start_at, measured_at, r
     if not device_spec["dht_enabled"]:
         temperature = None
         humidity = None
+    elif rng.random() < 0.003:
+        temperature = None
+        humidity = None
 
-    if not device_spec["soil_enabled"]:
+    if not device_spec["soil_enabled"] or rng.random() < 0.003:
         soil_raw = None
 
-    if not device_spec["light_enabled"]:
+    if not device_spec["light_enabled"] or rng.random() < 0.003:
         light_raw = None
+
+    # まれに植物の適正範囲を外れ、アラート表示を確認できるようにする。
+    if temperature is not None and rng.random() < 0.002:
+        temperature = round(temperature + rng.choice((-6.0, 6.0)), 1)
+
+    if humidity is not None and rng.random() < 0.002:
+        humidity = round(humidity + rng.choice((-20.0, 20.0)), 1)
+
+    if soil_raw is not None and rng.random() < 0.002:
+        soil_raw = max(500, min(2550, soil_raw + rng.choice((-250, 250))))
+
+    if light_raw is not None and rng.random() < 0.002:
+        light_raw = max(0, min(4095, light_raw + rng.choice((-1200, 1200))))
 
     return SensorLog(
         device=device,
