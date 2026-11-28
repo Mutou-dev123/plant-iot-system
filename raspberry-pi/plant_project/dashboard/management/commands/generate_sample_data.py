@@ -96,7 +96,7 @@ class Command(BaseCommand):
 
         start_at, end_at = get_generation_window(days)
 
-        counts = []
+        measurement_times_by_device = []
         for device_index, device_spec in enumerate(devices):
             device_end_at = get_device_end_at(end_at, device_spec)
             communication_gap = get_communication_gap(
@@ -104,15 +104,36 @@ class Command(BaseCommand):
                 device_end_at,
                 device_index,
             )
-            counts.append(
-                get_log_count(
+            config_applied_at = get_config_applied_at(
+                start_at,
+                device_end_at,
+                device_index,
+            )
+
+            if requested_count is not None:
+                measured_times = build_measurement_times(
                     start_at,
                     device_end_at,
-                    device_spec["interval_seconds"],
                     requested_count,
                     communication_gap,
                 )
-            )
+            else:
+                measured_times = build_interval_measurement_times(
+                    start_at,
+                    device_end_at,
+                    device_spec["interval_seconds"],
+                    gap=communication_gap,
+                    change_at=config_applied_at,
+                    changed_interval_seconds=(
+                        device_spec["interval_seconds"] * 2
+                        if config_applied_at is not None
+                        else None
+                    ),
+                )
+
+            measurement_times_by_device.append(measured_times)
+
+        counts = [len(times) for times in measurement_times_by_device]
 
         total_log_count = sum(counts)
 
@@ -152,7 +173,7 @@ class Command(BaseCommand):
         registered_log_count = register_sample_logs(
             registered_devices,
             devices,
-            counts,
+            measurement_times_by_device,
             start_at,
             end_at,
         )
@@ -220,6 +241,52 @@ def build_measurement_times(start_at, end_at, count, gap=None):
                 )
                 break
             remaining_seconds -= segment_seconds
+
+    return times
+
+# 設定変更と通信途絶を考慮し、計測間隔に沿った時系列を作る。
+def build_interval_measurement_times(
+    start_at,
+    end_at,
+    interval_seconds,
+    gap=None,
+    change_at=None,
+    changed_interval_seconds=None,
+):
+    times = [start_at]
+    current_at = start_at
+
+    while True:
+        active_interval = interval_seconds
+        if (
+            change_at is not None
+            and changed_interval_seconds is not None
+            and current_at >= change_at
+        ):
+            active_interval = changed_interval_seconds
+
+        next_at = current_at + timedelta(seconds=active_interval)
+
+        if change_at is not None and current_at < change_at < next_at:
+            next_at = change_at
+
+        if gap is not None:
+            gap_start = max(start_at, gap[0])
+            gap_end = min(end_at, gap[1])
+            if (
+                gap_start < gap_end
+                and current_at < gap_end
+                and next_at >= gap_start
+            ):
+                next_at = gap_end
+
+        if next_at > end_at:
+            break
+        if next_at <= current_at:
+            raise ValueError("計測時刻を前へ進められません。")
+
+        times.append(next_at)
+        current_at = next_at
 
     return times
 
@@ -318,6 +385,13 @@ def get_device_end_at(end_at, device_spec):
 
     return end_at - timedelta(hours=3)
 
+# 1台目の設定変更が適用される時刻を返す。
+def get_config_applied_at(start_at, end_at, device_index):
+    if device_index != 0:
+        return None
+
+    return start_at + (end_at - start_at) * 0.60
+
 # 1台目に再現する昨日の通信途絶時間を返す。
 def get_communication_gap(start_at, end_at, device_index):
     if device_index != 0:
@@ -387,15 +461,7 @@ def get_effective_device_spec(device_spec, measured_at, device_index, config_app
 
     if device_index == 0 and measured_at >= config_applied_at:
         effective_spec["soil_enabled"] = False
-
-    return effective_spec
-
-# 設定適用後のセンサー有効状態を、計測時刻に応じて返す。
-def get_effective_device_spec(device_spec, measured_at, device_index, config_applied_at):
-    effective_spec = dict(device_spec)
-
-    if device_index == 0 and measured_at >= config_applied_at:
-        effective_spec["soil_enabled"] = False
+        effective_spec["interval_seconds"] *= 2
 
     return effective_spec
 
@@ -532,7 +598,7 @@ def build_sample_sensor_log(device, device_spec, plant, start_at, measured_at, r
 
 # 生成したログを一括登録し、日別集計タスクと最終通信時刻を更新する。
 @transaction.atomic
-def register_sample_logs(registered_devices, device_specs, counts, start_at, end_at):
+def register_sample_logs(registered_devices, device_specs, measurement_times_by_device, start_at, end_at):
     rng = random.Random(88)
     weather_by_day = build_daily_weather(start_at, end_at)
     registered_log_count = 0
@@ -543,22 +609,16 @@ def register_sample_logs(registered_devices, device_specs, counts, start_at, end
         ).order_by("id")
     )
 
-    for device_index, (device, device_spec, count) in enumerate(zip(
+    for device_index, (device, device_spec, measured_times) in enumerate(zip(
         registered_devices,
         device_specs,
-        counts,
+        measurement_times_by_device,
     )):
         device_end_at = get_device_end_at(end_at, device_spec)
-        communication_gap = get_communication_gap(
+        config_applied_at = get_config_applied_at(
             start_at,
             device_end_at,
             device_index,
-        )
-        measured_times = build_measurement_times(
-            start_at,
-            device_end_at,
-            count,
-            communication_gap,
         )
 
         current_plant_index = next(
@@ -570,7 +630,6 @@ def register_sample_logs(registered_devices, device_specs, counts, start_at, end
             (current_plant_index + 1) % len(active_plants)
         ]
         reassignment_at = start_at + (device_end_at - start_at) * 0.65
-        config_applied_at = start_at + (device_end_at - start_at) * 0.60
 
         sensor_state = {
             "last_measured_at": None,
@@ -638,6 +697,7 @@ def register_sample_logs(registered_devices, device_specs, counts, start_at, end
             device.reported_soil_enabled = False
             device.config_version = 2
             device.applied_config_version = 2
+            device.interval_seconds = device_spec["interval_seconds"] * 2
 
         device.save(update_fields=[
             "last_seen_at",
@@ -646,6 +706,7 @@ def register_sample_logs(registered_devices, device_specs, counts, start_at, end
             "reported_soil_enabled",
             "config_version",
             "applied_config_version",
+            "interval_seconds",
         ])
 
     # ログがない日の集計結果を確認するため、期間直前に未処理タスクを作る。
