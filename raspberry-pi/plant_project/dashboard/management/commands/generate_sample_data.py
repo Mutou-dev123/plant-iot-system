@@ -339,16 +339,67 @@ def get_sample_plant_at(device, measured_at, reassignment_at, replacement_plant)
 
     return replacement_plant
 
+# 前日の天気が続きやすい日別の天気設定を作る。
+def build_daily_weather(start_at, end_at):
+    rng = random.Random(8801)
+    first_day = timezone.localdate(start_at, timezone=JAPAN_TZ)
+    last_day = timezone.localdate(end_at, timezone=JAPAN_TZ)
+
+    weather_by_day = {}
+    weather_types = ["晴れ", "曇り", "雨"]
+    current_day = first_day
+    previous_weather = rng.choice(weather_types)
+
+    while current_day <= last_day:
+        if current_day != first_day and rng.random() >= 0.65:
+            alternatives = [
+                weather for weather in weather_types
+                if weather != previous_weather
+            ]
+            previous_weather = rng.choice(alternatives)
+
+        weather_by_day[current_day] = previous_weather
+        current_day += timedelta(days=1)
+
+    return weather_by_day
+
 # 1回分のraw値を生成し、変換済みの値とともにログオブジェクトを作る。
-def build_sample_sensor_log(device, device_spec, plant, start_at, measured_at, rng):
+def build_sample_sensor_log(device, device_spec, plant, start_at, measured_at, rng, weather_by_day):
     local_time = measured_at.astimezone(JAPAN_TZ)
     hour = local_time.hour + local_time.minute / 60
     daylight_position = max(0.0, min(1.0, (hour - 6.5) / 10))
     sunlight = math.sin(math.pi * daylight_position)
 
-    temperature = round(18 + 5 * sunlight + rng.gauss(0, 0.15), 1)
-    humidity = round(58 - 12 * sunlight + rng.gauss(0, 0.4), 1)
-    light_raw = int(max(0, min(4095, 4095 - 3200 * sunlight)))
+    weather = weather_by_day[local_time.date()]
+    weather_profile = {
+        "晴れ": {"light_peak": 3500, "temperature_range": 5.0, "humidity_drop": 14},
+        "曇り": {"light_peak": 2300, "temperature_range": 3.2, "humidity_drop": 8},
+        "雨": {"light_peak": 1400, "temperature_range": 1.8, "humidity_drop": 4},
+    }[weather]
+
+    slow_cloud_wave = 0.85 + 0.15 * math.sin(
+        2 * math.pi * hour / 2.5 + local_time.date().toordinal()
+    )
+    light_raw = int(max(
+        0,
+        min(
+            4095,
+            4095 - weather_profile["light_peak"] * sunlight * slow_cloud_wave,
+        ),
+    ))
+    temperature = round(
+        18
+        + weather_profile["temperature_range"] * sunlight
+        + rng.gauss(0, 0.15),
+        1,
+    )
+    humidity = round(
+        58
+        -weather_profile["humidity_drop"] * sunlight
+        + (5 if weather == "雨" else 0)
+        + rng.gauss(0, 0.4),
+        1,
+    )
 
     elapsed_days = (measured_at - start_at).total_seconds() / 86400
     soil_raw = int(max(500, min(2550, 1770 + elapsed_days * 30 + rng.gauss(0, 12))))
@@ -386,6 +437,7 @@ def build_sample_sensor_log(device, device_spec, plant, start_at, measured_at, r
 @transaction.atomic
 def register_sample_logs(registered_devices, device_specs, counts, start_at, end_at):
     rng = random.Random(88)
+    weather_by_day = build_daily_weather(start_at, end_at)
     registered_log_count = 0
 
     active_plants = list(
@@ -438,6 +490,7 @@ def register_sample_logs(registered_devices, device_specs, counts, start_at, end
                     start_at,
                     measured_at,
                     rng,
+                    weather_by_day,
                 )
             )
 
