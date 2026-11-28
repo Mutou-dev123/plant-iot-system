@@ -96,15 +96,23 @@ class Command(BaseCommand):
 
         start_at, end_at = get_generation_window(days)
 
-        counts = [
-            get_log_count(
+        counts = []
+        for device_index, device_spec in enumerate(devices):
+            device_end_at = get_device_end_at(end_at, device_spec)
+            communication_gap = get_communication_gap(
                 start_at,
-                get_device_end_at(end_at, device_spec),
-                device_spec["interval_seconds"],
-                requested_count,
+                device_end_at,
+                device_index,
             )
-            for device_spec in devices
-        ]
+            counts.append(
+                get_log_count(
+                    start_at,
+                    device_end_at,
+                    device_spec["interval_seconds"],
+                    requested_count,
+                    communication_gap,
+                )
+            )
 
         total_log_count = sum(counts)
 
@@ -158,24 +166,62 @@ def get_generation_window(days):
     start_at = datetime.combine(start_date, time.min, tzinfo=JAPAN_TZ)
     return start_at, now
 
-# 計測間隔または指定件数から、デバイス1台分のログ件数を計算する。
-def get_log_count(start_at, end_at, interval_seconds, requested_count):
+# 計測間隔または指定件数から、通信途絶を考慮したログ件数を計算する。
+def get_log_count(start_at, end_at, interval_seconds, requested_count, gap=None):
     if requested_count is not None:
         return requested_count
 
-    duration_seconds = (end_at - start_at).total_seconds()
-    return int(duration_seconds // interval_seconds) + 1
+    active_seconds = (end_at - start_at).total_seconds()
+    if gap is not None:
+        gap_start = max(start_at, gap[0])
+        gap_end = min(end_at, gap[1])
+        if gap_start < gap_end:
+            active_seconds -= (gap_end - gap_start).total_seconds()
 
-# 生成期間内に、指定件数分の計測時刻を均等に配置する。
-def build_measurement_times(start_at, end_at, count):
+    return int(active_seconds // interval_seconds) + 1
+
+# 通信途絶の時間を避け、指定件数分の計測時刻を配置する。
+def build_measurement_times(start_at, end_at, count, gap=None):
+    segments = []
+
+    if gap is None or gap[1] <= start_at or gap[0] >= end_at:
+        segments.append((start_at, end_at))
+    else:
+        gap_start = max(start_at, gap[0])
+        gap_end = min(end_at, gap[1])
+
+        if start_at < gap_start:
+            segments.append(
+                (start_at, gap_start - timedelta(microseconds=1))
+            )
+        if gap_end < end_at:
+            segments.append((gap_end, end_at))
+
+    if not segments:
+        raise ValueError("通信途絶を除く計測可能な時間がありません。")
+
     if count == 1:
-        return [end_at]
+        return [segments[-1][1]]
 
-    duration = end_at - start_at
-    return [
-        start_at + duration * index / (count - 1)
-        for index in range(count)
-    ]
+    active_seconds = sum(
+        (segment_end - segment_start).total_seconds()
+        for segment_start, segment_end in segments
+    )
+
+    times = []
+    for index in range(count):
+        remaining_seconds = active_seconds * index / (count - 1)
+
+        for segment_start, segment_end in segments:
+            segment_seconds = (segment_end - segment_start).total_seconds()
+            if remaining_seconds <= segment_seconds:
+                times.append(
+                    segment_start + timedelta(seconds=remaining_seconds)
+                )
+                break
+            remaining_seconds -= segment_seconds
+
+    return times
 
 # 指定台数分のサンプルデバイス設定を作成する。
 def build_device_specs(device_count):
@@ -272,6 +318,20 @@ def get_device_end_at(end_at, device_spec):
 
     return end_at - timedelta(hours=3)
 
+# 1台目に再現する昨日の通信途絶時間を返す。
+def get_communication_gap(start_at, end_at, device_index):
+    if device_index != 0:
+        return None
+
+    yesterday = timezone.localdate(end_at, timezone=JAPAN_TZ) - timedelta(days=1)
+    gap_start = datetime.combine(yesterday, time(11), tzinfo=JAPAN_TZ)
+    gap_end = datetime.combine(yesterday, time(14), tzinfo=JAPAN_TZ)
+
+    if gap_end <= start_at or gap_start >= end_at:
+        return None
+
+    return gap_start, gap_end
+
 # 計測時刻に応じて、付け替え前後の担当植物を返す。
 def get_sample_plant_at(device, measured_at, reassignment_at, replacement_plant):
     if measured_at < reassignment_at:
@@ -334,16 +394,22 @@ def register_sample_logs(registered_devices, device_specs, counts, start_at, end
         ).order_by("id")
     )
 
-    for device, device_spec, count in zip(
+    for device_index, (device, device_spec, count) in enumerate(zip(
         registered_devices,
         device_specs,
         counts,
-    ):
+    )):
         device_end_at = get_device_end_at(end_at, device_spec)
+        communication_gap = get_communication_gap(
+            start_at,
+            device_end_at,
+            device_index,
+        )
         measured_times = build_measurement_times(
             start_at,
             device_end_at,
             count,
+            communication_gap,
         )
 
         current_plant_index = next(
