@@ -381,6 +381,15 @@ def calculate_soil_raw(start_at, measured_at):
 
     return 800 + days_since_watering * 400
 
+# 設定適用後のセンサー有効状態を、計測時刻に応じて返す。
+def get_effective_device_spec(device_spec, measured_at, device_index, config_applied_at):
+    effective_spec = dict(device_spec)
+
+    if device_index == 0 and measured_at >= config_applied_at:
+        effective_spec["soil_enabled"] = False
+
+    return effective_spec
+
 # 1回分のraw値を生成し、変換済みの値とともにログオブジェクトを作る。
 def build_sample_sensor_log(device, device_spec, plant, start_at, measured_at, rng, weather_by_day, sensor_state):
     local_time = measured_at.astimezone(JAPAN_TZ)
@@ -552,6 +561,7 @@ def register_sample_logs(registered_devices, device_specs, counts, start_at, end
             (current_plant_index + 1) % len(active_plants)
         ]
         reassignment_at = start_at + (device_end_at - start_at) * 0.65
+        config_applied_at = start_at + (device_end_at - start_at) * 0.60
 
         sensor_state = {
             "last_measured_at": None,
@@ -568,10 +578,16 @@ def register_sample_logs(registered_devices, device_specs, counts, start_at, end
                 reassignment_at,
                 replacement_plant,
             )
+            effective_device_spec = get_effective_device_spec(
+                device_spec,
+                measured_at,
+                device_index,
+                config_applied_at,
+            )
             logs.append(
                 build_sample_sensor_log(
                     device,
-                    device_spec,
+                    effective_device_spec,
                     plant,
                     start_at,
                     measured_at,
@@ -607,7 +623,21 @@ def register_sample_logs(registered_devices, device_specs, counts, start_at, end
 
         device.last_seen_at = measured_times[-1]
         device.plant = replacement_plant
-        device.save(update_fields=["last_seen_at", "plant"])
+
+        if device_index == 0:
+            device.desired_soil_enabled = False
+            device.reported_soil_enabled = False
+            device.config_version = 2
+            device.applied_config_version = 2
+
+        device.save(update_fields=[
+            "last_seen_at",
+            "plant",
+            "desired_soil_enabled",
+            "reported_soil_enabled",
+            "config_version",
+            "applied_config_version",
+        ])
 
     # ログがない日の集計結果を確認するため、期間直前に未処理タスクを作る。
     first_device = registered_devices[0]
