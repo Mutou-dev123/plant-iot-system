@@ -364,7 +364,7 @@ def build_daily_weather(start_at, end_at):
     return weather_by_day
 
 # 1回分のraw値を生成し、変換済みの値とともにログオブジェクトを作る。
-def build_sample_sensor_log(device, device_spec, plant, start_at, measured_at, rng, weather_by_day):
+def build_sample_sensor_log(device, device_spec, plant, start_at, measured_at, rng, weather_by_day, sensor_state):
     local_time = measured_at.astimezone(JAPAN_TZ)
     hour = local_time.hour + local_time.minute / 60
     daylight_position = max(0.0, min(1.0, (hour - 6.5) / 10))
@@ -387,22 +387,68 @@ def build_sample_sensor_log(device, device_spec, plant, start_at, measured_at, r
             4095 - weather_profile["light_peak"] * sunlight * slow_cloud_wave,
         ),
     ))
+
+    if sensor_state["last_measured_at"] is None:
+        elapsed_seconds = device_spec["interval_seconds"]
+    else:
+        elapsed_seconds = (
+            measured_at - sensor_state["last_measured_at"]
+        ).total_seconds()
+
+    step_scale = math.sqrt(max(elapsed_seconds, 1) / 300)
+
+    sensor_state["temperature_offset"] = max(
+        -2.0,
+        min(
+            2.0,
+            sensor_state["temperature_offset"]
+            + rng.gauss(0, 0.1 * step_scale),
+        ),
+    )
+    sensor_state["humidity_offset"] = max(
+        -8.0,
+        min(
+            8.0,
+            sensor_state["humidity_offset"]
+            + rng.gauss(0, 0.3 * step_scale),
+        ),
+    )
+    sensor_state["soil_offset"] = max(
+        -100,
+        min(
+            100,
+            sensor_state["soil_offset"]
+            + rng.gauss(0, 6 * step_scale),
+        ),
+    )
+    sensor_state["last_measured_at"] = measured_at
+
     temperature = round(
         18
         + weather_profile["temperature_range"] * sunlight
-        + rng.gauss(0, 0.15),
+        + sensor_state["temperature_offset"]
+        + rng.gauss(0, 0.05),
         1,
     )
     humidity = round(
         58
-        -weather_profile["humidity_drop"] * sunlight
+        - weather_profile["humidity_drop"] * sunlight
         + (5 if weather == "雨" else 0)
-        + rng.gauss(0, 0.4),
+        + sensor_state["humidity_offset"]
+        + rng.gauss(0, 0.2),
         1,
     )
 
     elapsed_days = (measured_at - start_at).total_seconds() / 86400
-    soil_raw = int(max(500, min(2550, 1770 + elapsed_days * 30 + rng.gauss(0, 12))))
+    soil_raw = int(max(
+        500,
+        min(
+            2550,
+            1770 + elapsed_days * 30
+            + sensor_state["soil_offset"]
+            + rng.gauss(0, 3),
+        ),
+    ))
 
     if not device_spec["dht_enabled"]:
         temperature = None
@@ -474,6 +520,13 @@ def register_sample_logs(registered_devices, device_specs, counts, start_at, end
         ]
         reassignment_at = start_at + (device_end_at - start_at) * 0.65
 
+        sensor_state = {
+            "last_measured_at": None,
+            "temperature_offset": 0.0,
+            "humidity_offset": 0.0,
+            "soil_offset": 0.0,
+        }
+
         logs = []
         for measured_at in measured_times:
             plant = get_sample_plant_at(
@@ -491,6 +544,7 @@ def register_sample_logs(registered_devices, device_specs, counts, start_at, end
                     measured_at,
                     rng,
                     weather_by_day,
+                    sensor_state,
                 )
             )
 
