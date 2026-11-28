@@ -1,0 +1,479 @@
+# ==========================================
+# センサーログ生成コマンド
+# ==========================================
+
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
+import math, random
+
+from django.utils import timezone
+from django.db import transaction
+from django.core.management.base import BaseCommand, CommandError
+
+from dashboard.models import (
+    DailySensorSummary,
+    DailySensorAggregationTask,
+    Device,
+    Plant,
+    PlantMaster,
+    SensorLog,
+)
+from dashboard.services.conversion_service import ConversionService
+
+JAPAN_TZ = ZoneInfo("Asia/Tokyo")
+
+
+class Command(BaseCommand):
+    help = (
+        "ノートPCでの画面確認用サンプルデータを生成します。"
+        "本番環境のデータベースでは実行しないでください。"
+    )
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--devices",
+            type=int,
+            default=2,
+            help="生成するデバイス数（省略時: 2）",
+        )
+        parser.add_argument(
+            "--count",
+            type=int,
+            default=None,
+            help="デバイス１台当たりのログ数（省略時: 計測間隔から算出）",
+        )
+        parser.add_argument(
+            "--days",
+            type=int,
+            default=7,
+            help="今日含めて生成する日数（省略時: 7日前から今日まで）",
+        )
+        parser.add_argument(
+            "--dry-run",
+            action="store_true",
+            help="登録せず、生成予定数を表示する",
+        )
+        parser.add_argument(
+            "--clear",
+            action="store_true",
+            help="サンプルデータだけを削除する",
+        )
+
+    def handle(self, *args, **options):
+        device_count = options["devices"]
+        requested_count = options["count"]
+        days = options["days"]
+
+        # 入力値の検証
+        if device_count < 1:
+            raise CommandError("--devices は1以上を指定してください。")
+        if requested_count is not None and requested_count < 1:
+            raise CommandError("--count は1以上を指定してください。")
+        if days < 1:
+            raise CommandError("--days は1以上を指定してください。")
+
+        if options["clear"] and options["dry_run"]:
+            raise CommandError("--clear と --dry-run は併用できません。")
+
+        # サンプルデータの削除
+        if options["clear"]:
+            self.stdout.write("サンプルデータを削除します。続行しますか？ [y/N]")
+            if self.stdin.readline().strip().lower() not in ("y", "yes"):
+                self.stdout.write("削除をキャンセルしました。")
+                return
+
+            deleted = clear_sample_data()
+            self.stdout.write(
+                f"削除しました: デバイス {deleted['devices']}台、"
+                f"ログ {deleted['logs']}件、"
+                f"日別サマリ {deleted['summaries']}件、"
+                f"集計タスク {deleted['tasks']}件"
+            )
+            return
+
+        # Deviceのリストを作成
+        devices = build_device_specs(device_count) # device_count 台分のデバイス設定
+
+        start_at, end_at = get_generation_window(days)
+
+        counts = [
+            get_log_count(
+                start_at,
+                get_device_end_at(end_at, device_spec),
+                device_spec["interval_seconds"],
+                requested_count,
+            )
+            for device_spec in devices
+        ]
+
+        total_log_count = sum(counts)
+
+        self.stdout.write(f"デバイス数: {len(devices)}台")
+
+        if requested_count is not None:
+            self.stdout.write(
+                f"デバイス1台あたりのログ数: {requested_count:,}件"
+            )
+        else:
+            for device, count in zip(devices, counts):
+                self.stdout.write(
+                    f"{device['device_name']}のログ数: {count:,}件"
+                )
+
+        planned_label = "登録予定数のログ数" if options["dry_run"] else "登録するログ数"
+        self.stdout.write(f"{planned_label}: {total_log_count:,}件")
+
+        # dry_run を実行する。
+        if options["dry_run"]:
+            self.stdout.write("dry-run のため、データベースには登録していません。")
+            return
+
+        self.stdout.write("既存のサンプルデータを置き換えて生成します。続行しますか？ [y/N]")
+        if self.stdin.readline().strip().lower() not in ("y", "yes"):
+            self.stdout.write("生成をキャンセルしました。")
+            return
+
+        clear_sample_data()
+
+        # サンプル植物マスタを作成する。
+        plants = create_sample_plants()
+
+        # サンプルデバイスを登録する。
+        registered_devices = create_sample_devices(devices, plants)
+
+        registered_log_count = register_sample_logs(
+            registered_devices,
+            devices,
+            counts,
+            start_at,
+            end_at,
+        )
+
+        self.stdout.write(f"登録されたログ数: {registered_log_count:,}件")
+
+# 指定日数分のサンプルデータを生成する期間を、日本時間で返す。
+def get_generation_window(days):
+    now = timezone.now().astimezone(JAPAN_TZ)
+    start_date = timezone.localdate(now, timezone=JAPAN_TZ) - timedelta(days=days)
+    start_at = datetime.combine(start_date, time.min, tzinfo=JAPAN_TZ)
+    return start_at, now
+
+# 計測間隔または指定件数から、デバイス1台分のログ件数を計算する。
+def get_log_count(start_at, end_at, interval_seconds, requested_count):
+    if requested_count is not None:
+        return requested_count
+
+    duration_seconds = (end_at - start_at).total_seconds()
+    return int(duration_seconds // interval_seconds) + 1
+
+# 生成期間内に、指定件数分の計測時刻を均等に配置する。
+def build_measurement_times(start_at, end_at, count):
+    if count == 1:
+        return [end_at]
+
+    duration = end_at - start_at
+    return [
+        start_at + duration * index / (count - 1)
+        for index in range(count)
+    ]
+
+# 指定台数分のサンプルデバイス設定を作成する。
+def build_device_specs(device_count):
+    specs = []
+
+    for index in range(device_count):
+        is_online = index % 2 == 0
+        soil_enabled = index != 1
+
+        specs.append({
+            "device_name": f"サンプル用デバイス{index + 1}",
+            "mac_address": f"02:00:00:00:00:{index + 1:02X}",
+            "interval_seconds": 300 if index % 2 == 0 else 600,
+            "is_online": is_online,
+            "dht_enabled": True,
+            "soil_enabled": soil_enabled,
+            "light_enabled": True,
+        })
+
+    return specs
+
+# サンプル用の植物マスタと、通常・アーカイブ済みの植物を作成する。
+def create_sample_plants():
+    plant_master, _ = PlantMaster.objects.get_or_create(
+        name="サンプル用観葉植物",
+        defaults={
+            "description": "開発画面確認用の植物マスタです。",
+            "optimal_temperature_min": 18.0,
+            "optimal_temperature_max": 28.0,
+            "optimal_humidity_min": 40.0,
+            "optimal_humidity_max": 70.0,
+            "optimal_moisture_min": 30.0,
+            "optimal_moisture_max": 65.0,
+            "optimal_light_min": 0.0,
+            "optimal_light_max": 100.0,
+            "target_light_score": 30000.0,
+        },
+    )
+
+    plant_specs = [
+        ("サンプル用パキラ", False),
+        ("サンプル用ポトス", False),
+        ("アーカイブ済みサンプル植物", True),
+    ]
+
+    plants = []
+    for custom_name, is_archived in plant_specs:
+        plant, _ = Plant.objects.get_or_create(
+            custom_name=custom_name,
+            defaults={
+                "plant_master": plant_master,
+                "is_archived": is_archived,
+            },
+        )
+        plants.append(plant)
+
+    return plants
+
+# サンプルデバイスを設定し、アクティブなサンプル植物に紐づける。
+def create_sample_devices(device_specs, plants):
+    active_plants = [plant for plant in plants if not plant.is_archived]
+    registered_devices = []
+
+    for index, spec in enumerate(device_specs):
+        plant = active_plants[index % len(active_plants)]
+
+        device, _ = Device.objects.update_or_create(
+            device_name=spec["device_name"],
+            defaults={
+                "plant": plant,
+                "mac_address": spec["mac_address"],
+                "ip_address": f"192.0.2.{10 + index}",
+                "firmware_version": "sample-1.0.0",
+                "wifi_ssid": "sample-network",
+                "interval_seconds": spec["interval_seconds"],
+                "reported_dht_enabled": spec["dht_enabled"],
+                "reported_soil_enabled": spec["soil_enabled"],
+                "reported_light_enabled": spec["light_enabled"],
+                "desired_dht_enabled": spec["dht_enabled"],
+                "desired_soil_enabled": spec["soil_enabled"],
+                "desired_light_enabled": spec["light_enabled"],
+                "config_version": 1,
+                "applied_config_version": 1,
+            },
+        )
+        registered_devices.append(device)
+
+    return registered_devices
+
+# デバイスの接続状況に合わせて、ログ生成の終了時刻を返す。
+def get_device_end_at(end_at, device_spec):
+    if device_spec["is_online"]:
+        return end_at
+
+    return end_at - timedelta(hours=3)
+
+# 計測時刻に応じて、付け替え前後の担当植物を返す。
+def get_sample_plant_at(device, measured_at, reassignment_at, replacement_plant):
+    if measured_at < reassignment_at:
+        return device.plant
+
+    return replacement_plant
+
+# 1回分のraw値を生成し、変換済みの値とともにログオブジェクトを作る。
+def build_sample_sensor_log(device, device_spec, plant, start_at, measured_at, rng):
+    local_time = measured_at.astimezone(JAPAN_TZ)
+    hour = local_time.hour + local_time.minute / 60
+    daylight_position = max(0.0, min(1.0, (hour - 6.5) / 10))
+    sunlight = math.sin(math.pi * daylight_position)
+
+    temperature = round(18 + 5 * sunlight + rng.gauss(0, 0.15), 1)
+    humidity = round(58 - 12 * sunlight + rng.gauss(0, 0.4), 1)
+    light_raw = int(max(0, min(4095, 4095 - 3200 * sunlight)))
+
+    elapsed_days = (measured_at - start_at).total_seconds() / 86400
+    soil_raw = int(max(500, min(2550, 1770 + elapsed_days * 30 + rng.gauss(0, 12))))
+
+    if not device_spec["dht_enabled"]:
+        temperature = None
+        humidity = None
+
+    if not device_spec["soil_enabled"]:
+        soil_raw = None
+
+    if not device_spec["light_enabled"]:
+        light_raw = None
+
+    return SensorLog(
+        device=device,
+        plant=plant,
+        measured_at=measured_at,
+        received_at=measured_at + timedelta(seconds=rng.randint(1, 5)),
+        soil_raw=soil_raw,
+        moisture=(
+            ConversionService.calculate_moisture(soil_raw)
+            if soil_raw is not None else None
+        ),
+        light_raw=light_raw,
+        light=(
+            ConversionService.calculate_light_score(light_raw)
+            if light_raw is not None else None
+        ),
+        temperature=temperature,
+        humidity=humidity,
+    )
+
+# 生成したログを一括登録し、日別集計タスクと最終通信時刻を更新する。
+@transaction.atomic
+def register_sample_logs(registered_devices, device_specs, counts, start_at, end_at):
+    rng = random.Random(88)
+    registered_log_count = 0
+
+    active_plants = list(
+        Plant.objects.filter(
+            custom_name__in=["サンプル用パキラ", "サンプル用ポトス"]
+        ).order_by("id")
+    )
+
+    for device, device_spec, count in zip(
+        registered_devices,
+        device_specs,
+        counts,
+    ):
+        device_end_at = get_device_end_at(end_at, device_spec)
+        measured_times = build_measurement_times(
+            start_at,
+            device_end_at,
+            count,
+        )
+
+        current_plant_index = next(
+            index
+            for index, plant in enumerate(active_plants)
+            if plant.pk == device.plant_id
+        )
+        replacement_plant = active_plants[
+            (current_plant_index + 1) % len(active_plants)
+        ]
+        reassignment_at = start_at + (device_end_at - start_at) * 0.65
+
+        logs = []
+        for measured_at in measured_times:
+            plant = get_sample_plant_at(
+                device,
+                measured_at,
+                reassignment_at,
+                replacement_plant,
+            )
+            logs.append(
+                build_sample_sensor_log(
+                    device,
+                    device_spec,
+                    plant,
+                    start_at,
+                    measured_at,
+                    rng,
+                )
+            )
+
+        SensorLog.objects.bulk_create(logs, batch_size=1000)
+        registered_log_count += len(logs)
+
+        # ログの植物と日本時間の日付ごとに、未処理タスクを作る。
+        task_keys = {
+            (
+                log.plant_id,
+                timezone.localdate(log.measured_at, timezone=JAPAN_TZ),
+            )
+            for log in logs
+        }
+        plant_by_id = {plant.pk: plant for plant in active_plants}
+
+        for plant_id, summary_date in task_keys:
+            DailySensorAggregationTask.objects.update_or_create(
+                device=device,
+                plant=plant_by_id[plant_id],
+                summary_date=summary_date,
+                defaults={
+                    "status": DailySensorAggregationTask.Status.PENDING,
+                    "last_error": "",
+                },
+            )
+
+        device.last_seen_at = measured_times[-1]
+        device.plant = replacement_plant
+        device.save(update_fields=["last_seen_at", "plant"])
+
+    # ログがない日の集計結果を確認するため、期間直前に未処理タスクを作る。
+    first_device = registered_devices[0]
+    no_log_date = (
+        timezone.localdate(start_at, timezone=JAPAN_TZ)
+        - timedelta(days=1)
+    )
+    DailySensorAggregationTask.objects.update_or_create(
+        device=first_device,
+        plant=first_device.plant,
+        summary_date=no_log_date,
+        defaults={
+            "status": DailySensorAggregationTask.Status.PENDING,
+            "attempt_count": 0,
+            "last_attempt_at": None,
+            "last_error": "",
+        },
+    )
+
+    # 集計状態表示で失敗タスクを確認できるよう、失敗状態を1件作る。
+    failed_task_date = no_log_date - timedelta(days=1)
+    DailySensorAggregationTask.objects.update_or_create(
+        device=first_device,
+        plant=first_device.plant,
+        summary_date=failed_task_date,
+        defaults={
+            "status": DailySensorAggregationTask.Status.FAILED,
+            "attempt_count": 1,
+            "last_attempt_at": timezone.now(),
+            "last_error": "サンプル用の失敗状態確認",
+        },
+    )
+
+    return registered_log_count
+
+# サンプルデバイスと植物に紐づくログ・集計データを削除する。
+@transaction.atomic
+def clear_sample_data():
+    device_ids = list(
+        Device.objects.filter(
+            device_name__startswith="サンプル用デバイス"
+        ).values_list("id", flat=True)
+    )
+
+    log_count = SensorLog.objects.filter(device_id__in=device_ids).count()
+    summary_count = DailySensorSummary.objects.filter(
+        device_id__in=device_ids
+    ).count()
+    task_count = DailySensorAggregationTask.objects.filter(
+        device_id__in=device_ids
+    ).count()
+    device_count = len(device_ids)
+
+    SensorLog.objects.filter(device_id__in=device_ids).delete()
+    DailySensorSummary.objects.filter(device_id__in=device_ids).delete()
+    DailySensorAggregationTask.objects.filter(
+        device_id__in=device_ids
+    ).delete()
+    Device.objects.filter(id__in=device_ids).delete()
+
+    Plant.objects.filter(
+        custom_name__in=[
+            "サンプル用パキラ",
+            "サンプル用ポトス",
+            "アーカイブ済みサンプル植物",
+        ]
+    ).delete()
+    PlantMaster.objects.filter(name="サンプル用観葉植物").delete()
+
+    return {
+        "devices": device_count,
+        "logs": log_count,
+        "summaries": summary_count,
+        "tasks": task_count,
+    }
