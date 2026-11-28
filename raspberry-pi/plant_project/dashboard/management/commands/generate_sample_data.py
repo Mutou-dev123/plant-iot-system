@@ -390,6 +390,15 @@ def get_effective_device_spec(device_spec, measured_at, device_index, config_app
 
     return effective_spec
 
+# 設定適用後のセンサー有効状態を、計測時刻に応じて返す。
+def get_effective_device_spec(device_spec, measured_at, device_index, config_applied_at):
+    effective_spec = dict(device_spec)
+
+    if device_index == 0 and measured_at >= config_applied_at:
+        effective_spec["soil_enabled"] = False
+
+    return effective_spec
+
 # 1回分のraw値を生成し、変換済みの値とともにログオブジェクトを作る。
 def build_sample_sensor_log(device, device_spec, plant, start_at, measured_at, rng, weather_by_day, sensor_state):
     local_time = measured_at.astimezone(JAPAN_TZ)
