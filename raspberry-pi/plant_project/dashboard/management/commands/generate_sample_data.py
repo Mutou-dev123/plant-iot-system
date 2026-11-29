@@ -20,6 +20,7 @@ from dashboard.models import (
 )
 from dashboard.services.sample_data_generator import (
     JAPAN_TZ,
+    build_device_specs,
     build_interval_measurement_times,
     build_measurement_times,
     get_generation_window,
@@ -197,26 +198,6 @@ def get_log_count(start_at, end_at, interval_seconds, requested_count, gap=None)
             active_seconds -= (gap_end - gap_start).total_seconds()
 
     return int(active_seconds // interval_seconds) + 1
-
-# 指定台数分のサンプルデバイス設定を作成する。
-def build_device_specs(device_count):
-    specs = []
-
-    for index in range(device_count):
-        is_online = index % 2 == 0
-        soil_enabled = index != 1
-
-        specs.append({
-            "device_name": f"サンプル用デバイス{index + 1}",
-            "mac_address": f"02:00:00:00:00:{index + 1:02X}",
-            "interval_seconds": 300 if index % 2 == 0 else 600,
-            "is_online": is_online,
-            "dht_enabled": True,
-            "soil_enabled": soil_enabled,
-            "light_enabled": True,
-        })
-
-    return specs
 
 # サンプル用の植物マスタと、通常・アーカイブ済みの植物を作成する。
 def create_sample_plants():

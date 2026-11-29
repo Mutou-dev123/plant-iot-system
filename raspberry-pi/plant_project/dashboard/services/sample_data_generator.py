@@ -2,12 +2,13 @@
 # サンプルデータ生成サービス
 # ==========================================
 
-# サンプルデータを生成する期間と、各ログの計測時刻を作成する
+# サンプルデータ生成に使う期間、計測時刻、デバイス設定を作成する
 #
 # ・日本時間での生成期間の計算
 # ・指定件数に合わせた計測時刻の配置
 # ・計測間隔に沿った計測時刻の作成
 # ・通信途絶期間を考慮した計測時刻の調整
+# ・指定台数分のサンプルデバイス設定の作成
 
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -86,12 +87,19 @@ def build_measurement_times(start_at, end_at, count, gap=None):
             # 現在の区間を通過した分を差し引き、次の区間を調べる。
             remaining_seconds -= segment_seconds
 
+    # 全件の計測時刻を作成してから呼び出し元へ返す。
     return times
 
 
 # 設定変更と通信途絶を考慮し、計測間隔に沿った時系列を作る。
-def build_interval_measurement_times(start_at, end_at, interval_seconds, gap=None, change_at=None, changed_interval_seconds=None):
-
+def build_interval_measurement_times(
+    start_at,
+    end_at,
+    interval_seconds,
+    gap=None,
+    change_at=None,
+    changed_interval_seconds=None,
+):
     # 生成開始時刻を最初の計測時刻にする。
     times = [start_at]
     current_at = start_at
@@ -136,4 +144,31 @@ def build_interval_measurement_times(start_at, end_at, interval_seconds, gap=Non
         times.append(next_at)
         current_at = next_at
 
+    # 生成した計測時刻の一覧を呼び出し元へ返す。
     return times
+
+
+# 指定台数分のサンプルデバイス設定を作成する。
+def build_device_specs(device_count):
+    specs = []
+
+    for index in range(device_count):
+        # デバイスごとに接続状態を交互にし、表示確認に使える差をつける。
+        is_online = index % 2 == 0
+
+        # 2台目だけ土壌センサーを無効にする。
+        soil_enabled = index != 1
+
+        # デバイス名、MACアドレス、計測間隔、センサー状態を設定する。
+        specs.append({
+            "device_name": f"サンプル用デバイス{index + 1}",
+            "mac_address": f"02:00:00:00:00:{index + 1:02X}",
+            "interval_seconds": 300 if index % 2 == 0 else 600,
+            "is_online": is_online,
+            "dht_enabled": True,
+            "soil_enabled": soil_enabled,
+            "light_enabled": True,
+        })
+
+    # 作成したデバイス設定を呼び出し元へ返す。
+    return specs
