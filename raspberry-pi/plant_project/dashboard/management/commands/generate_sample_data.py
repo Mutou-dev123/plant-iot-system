@@ -3,7 +3,6 @@
 # ==========================================
 
 from datetime import datetime, time, timedelta
-from zoneinfo import ZoneInfo
 import math, random
 
 from django.utils import timezone
@@ -17,10 +16,15 @@ from dashboard.models import (
     Plant,
     PlantMaster,
     SensorLog,
+    
+)
+from dashboard.services.sample_data_generator import (
+    JAPAN_TZ,
+    build_interval_measurement_times,
+    build_measurement_times,
+    get_generation_window,
 )
 from dashboard.services.conversion_service import ConversionService
-
-JAPAN_TZ = ZoneInfo("Asia/Tokyo")
 
 
 class Command(BaseCommand):
@@ -180,13 +184,6 @@ class Command(BaseCommand):
 
         self.stdout.write(f"登録されたログ数: {registered_log_count:,}件")
 
-# 指定日数分のサンプルデータを生成する期間を、日本時間で返す。
-def get_generation_window(days):
-    now = timezone.now().astimezone(JAPAN_TZ)
-    start_date = timezone.localdate(now, timezone=JAPAN_TZ) - timedelta(days=days)
-    start_at = datetime.combine(start_date, time.min, tzinfo=JAPAN_TZ)
-    return start_at, now
-
 # 計測間隔または指定件数から、通信途絶を考慮したログ件数を計算する。
 def get_log_count(start_at, end_at, interval_seconds, requested_count, gap=None):
     if requested_count is not None:
@@ -200,95 +197,6 @@ def get_log_count(start_at, end_at, interval_seconds, requested_count, gap=None)
             active_seconds -= (gap_end - gap_start).total_seconds()
 
     return int(active_seconds // interval_seconds) + 1
-
-# 通信途絶の時間を避け、指定件数分の計測時刻を配置する。
-def build_measurement_times(start_at, end_at, count, gap=None):
-    segments = []
-
-    if gap is None or gap[1] <= start_at or gap[0] >= end_at:
-        segments.append((start_at, end_at))
-    else:
-        gap_start = max(start_at, gap[0])
-        gap_end = min(end_at, gap[1])
-
-        if start_at < gap_start:
-            segments.append(
-                (start_at, gap_start - timedelta(microseconds=1))
-            )
-        if gap_end < end_at:
-            segments.append((gap_end, end_at))
-
-    if not segments:
-        raise ValueError("通信途絶を除く計測可能な時間がありません。")
-
-    if count == 1:
-        return [segments[-1][1]]
-
-    active_seconds = sum(
-        (segment_end - segment_start).total_seconds()
-        for segment_start, segment_end in segments
-    )
-
-    times = []
-    for index in range(count):
-        remaining_seconds = active_seconds * index / (count - 1)
-
-        for segment_start, segment_end in segments:
-            segment_seconds = (segment_end - segment_start).total_seconds()
-            if remaining_seconds <= segment_seconds:
-                times.append(
-                    segment_start + timedelta(seconds=remaining_seconds)
-                )
-                break
-            remaining_seconds -= segment_seconds
-
-    return times
-
-# 設定変更と通信途絶を考慮し、計測間隔に沿った時系列を作る。
-def build_interval_measurement_times(
-    start_at,
-    end_at,
-    interval_seconds,
-    gap=None,
-    change_at=None,
-    changed_interval_seconds=None,
-):
-    times = [start_at]
-    current_at = start_at
-
-    while True:
-        active_interval = interval_seconds
-        if (
-            change_at is not None
-            and changed_interval_seconds is not None
-            and current_at >= change_at
-        ):
-            active_interval = changed_interval_seconds
-
-        next_at = current_at + timedelta(seconds=active_interval)
-
-        if change_at is not None and current_at < change_at < next_at:
-            next_at = change_at
-
-        if gap is not None:
-            gap_start = max(start_at, gap[0])
-            gap_end = min(end_at, gap[1])
-            if (
-                gap_start < gap_end
-                and current_at < gap_end
-                and next_at >= gap_start
-            ):
-                next_at = gap_end
-
-        if next_at > end_at:
-            break
-        if next_at <= current_at:
-            raise ValueError("計測時刻を前へ進められません。")
-
-        times.append(next_at)
-        current_at = next_at
-
-    return times
 
 # 指定台数分のサンプルデバイス設定を作成する。
 def build_device_specs(device_count):
