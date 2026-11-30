@@ -14,6 +14,7 @@ from dashboard.services.sample_data_scenario import (
     get_communication_gap,
     get_config_applied_at,
     get_device_end_at,
+    get_no_log_gap,
 )
 from dashboard.services.sample_data_repository import (
     create_sample_plants,
@@ -96,6 +97,14 @@ class Command(BaseCommand):
 
         start_at, end_at = get_generation_window(days)
 
+        # 全デバイスで共通の空ログ日を決める。
+        no_log_gap = get_no_log_gap(start_at, end_at)
+        additional_gaps = (
+            [no_log_gap]
+            if no_log_gap is not None
+            else None
+        )
+
         measurement_times_by_device = []
         for device_index, device_spec in enumerate(devices):
             device_end_at = get_device_end_at(end_at, device_spec)
@@ -116,6 +125,7 @@ class Command(BaseCommand):
                     device_end_at,
                     requested_count,
                     communication_gap,
+                    additional_gaps=additional_gaps,
                 )
             else:
                 measured_times = build_interval_measurement_times(
@@ -123,6 +133,7 @@ class Command(BaseCommand):
                     device_end_at,
                     device_spec["interval_seconds"],
                     gap=communication_gap,
+                    additional_gaps=additional_gaps,
                     change_at=config_applied_at,
                     changed_interval_seconds=(
                         device_spec["interval_seconds"] * 2

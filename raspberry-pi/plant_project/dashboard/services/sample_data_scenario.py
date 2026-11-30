@@ -58,6 +58,30 @@ def get_communication_gap(start_at, end_at, device_index):
     return gap_start, gap_end
 
 
+# 生成期間内でログを作らない日の時間帯を返す。
+def get_no_log_gap(start_at, end_at):
+    # 生成開始日を、空ログ日にする。
+    no_log_date = timezone.localdate(start_at, timezone=JAPAN_TZ)
+
+    # 空ログ日の午前0時から、翌日の午前0時までを除外区間にする。
+    gap_start = datetime.combine(
+        no_log_date,
+        time.min,
+        tzinfo=JAPAN_TZ,
+    )
+    gap_end = gap_start + timedelta(days=1)
+
+    # 生成期間に含まれる部分だけを除外対象にする。
+    gap_start = max(start_at, gap_start)
+    gap_end = min(end_at, gap_end)
+
+    # 生成期間と重ならない場合は、除外区間を返さない。
+    if gap_start >= gap_end:
+        return None
+
+    return gap_start, gap_end
+
+
 # 計測時刻に応じて、付け替え前後の担当植物を返す。
 def get_sample_plant_at(device, measured_at, reassignment_at, replacement_plant):
     # 付け替え時刻より前のログには、以前の担当植物に紐づける。
