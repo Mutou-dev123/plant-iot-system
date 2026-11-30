@@ -133,6 +133,9 @@ def register_sample_logs(
         ).order_by("id")
     )
 
+    # 空ログ日の集計タスクに使う日付を、日本時間で取得する。
+    no_log_date = timezone.localdate(start_at, timezone=JAPAN_TZ)
+
     # デバイスごとにログを生成して登録する。
     for device_index, (device, device_spec, measured_times) in enumerate(zip(
         registered_devices,
@@ -225,6 +228,19 @@ def register_sample_logs(
                 },
             )
 
+        # この日は全デバイスのログを除外しているため、未処理タスクだけを作る。
+        DailySensorAggregationTask.objects.update_or_create(
+            device=device,
+            plant=device.plant,
+            summary_date=no_log_date,
+            defaults={
+                "status": DailySensorAggregationTask.Status.PENDING,
+                "attempt_count": 0,
+                "last_attempt_at": None,
+                "last_error": "",
+            },
+        )
+
         # 最終ログの計測時刻と、付け替え後の担当植物をデバイスへ反映する。
         device.last_seen_at = measured_times[-1]
         device.plant = replacement_plant
@@ -247,23 +263,7 @@ def register_sample_logs(
             "interval_seconds",
         ])
 
-    # ログがない日の集計結果を確認するため、期間直前に未処理タスクを作る。
     first_device = registered_devices[0]
-    no_log_date = (
-        timezone.localdate(start_at, timezone=JAPAN_TZ)
-        - timedelta(days=1)
-    )
-    DailySensorAggregationTask.objects.update_or_create(
-        device=first_device,
-        plant=first_device.plant,
-        summary_date=no_log_date,
-        defaults={
-            "status": DailySensorAggregationTask.Status.PENDING,
-            "attempt_count": 0,
-            "last_attempt_at": None,
-            "last_error": "",
-        },
-    )
 
     # 集計状態表示で失敗タスクを確認できるよう、失敗状態を1件作る。
     failed_task_date = no_log_date - timedelta(days=1)
