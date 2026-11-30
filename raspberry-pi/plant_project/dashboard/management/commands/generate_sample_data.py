@@ -32,6 +32,10 @@ from dashboard.services.sample_data_scenario import (
     get_effective_device_spec,
     get_sample_plant_at,
 )
+from dashboard.services.sample_data_environment import (
+    build_daily_weather,
+    calculate_soil_raw,
+)
 from dashboard.services.conversion_service import ConversionService
 
 
@@ -273,48 +277,6 @@ def create_sample_devices(device_specs, plants):
         registered_devices.append(device)
 
     return registered_devices
-
-# 前日の天気が続きやすい日別の天気設定を作る。
-def build_daily_weather(start_at, end_at):
-    rng = random.Random(8801)
-    first_day = timezone.localdate(start_at, timezone=JAPAN_TZ)
-    last_day = timezone.localdate(end_at, timezone=JAPAN_TZ)
-
-    weather_by_day = {}
-    weather_types = ["晴れ", "曇り", "雨"]
-    current_day = first_day
-    previous_weather = rng.choice(weather_types)
-
-    while current_day <= last_day:
-        if current_day != first_day and rng.random() >= 0.65:
-            alternatives = [
-                weather for weather in weather_types
-                if weather != previous_weather
-            ]
-            previous_weather = rng.choice(alternatives)
-
-        weather_by_day[current_day] = previous_weather
-        current_day += timedelta(days=1)
-
-    return weather_by_day
-
-# 3日ごとの水やり後に土壌raw値が湿潤側から乾燥側へ戻る値を計算する。
-def calculate_soil_raw(start_at, measured_at):
-    first_watering_at = start_at + timedelta(days=1, hours=9)
-
-    if measured_at < first_watering_at:
-        elapsed_days = (measured_at - start_at).total_seconds() / 86400
-        return 1750 + elapsed_days * 30
-
-    watering_interval = timedelta(days=3)
-    elapsed_since_first_watering = measured_at - first_watering_at
-    watering_number = elapsed_since_first_watering // watering_interval
-    last_watering_at = first_watering_at + watering_interval * watering_number
-    days_since_watering = (
-        measured_at - last_watering_at
-    ).total_seconds() / 86400
-
-    return 800 + days_since_watering * 400
 
 # 1回分のraw値を生成し、変換済みの値とともにログオブジェクトを作る。
 def build_sample_sensor_log(device, device_spec, plant, start_at, measured_at, rng, weather_by_day, sensor_state):
