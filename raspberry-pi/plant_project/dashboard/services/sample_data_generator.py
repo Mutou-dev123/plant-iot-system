@@ -34,37 +34,88 @@ def get_generation_window(days):
     return start_at, now
 
 
-# 通信途絶の時間を避け、指定件数分の計測時刻を配置する。
-def build_measurement_times(start_at, end_at, count, gap=None):
-    segments = []
+# 生成期間内にある除外区間を整理し、重複区間をまとめる。
+def _normalize_gaps(start_at, end_at, gap=None, additional_gaps=None):
+    # 既存の単一区間と、追加の区間を1つのリストにまとめる。
+    gaps = []
+    if gap is not None:
+        gaps.append(gap)
+    if additional_gaps is not None:
+        gaps.extend(additional_gaps)
 
-    # 通信途絶が期間外なら、生成期間全体を計測可能な区間にする。
-    if gap is None or gap[1] <= start_at or gap[0] >= end_at:
-        segments.append((start_at, end_at))
-    else:
-        # 生成期間と通信途絶期間が重なる範囲を求める。
-        gap_start = max(start_at, gap[0])
-        gap_end = min(end_at, gap[1])
+    # 生成期間と重なる部分だけを残し、開始時刻順に並べる。
+    clipped_gaps = []
+    for gap_start, gap_end in sorted(gaps):
+        clipped_start = max(start_at, gap_start)
+        clipped_end = min(end_at, gap_end)
 
-        # 通信途絶より前に計測可能な区間があれば追加する。
-        if start_at < gap_start:
-            segments.append(
-                (start_at, gap_start - timedelta(microseconds=1))
+        # 生成期間と重ならない区間は対象外にする。
+        if clipped_start >= clipped_end:
+            continue
+
+        # 重なる区間や隣接する区間は、ひとつにまとめる。
+        if clipped_gaps and clipped_start <= clipped_gaps[-1][1]:
+            previous_start, previous_end = clipped_gaps[-1]
+            clipped_gaps[-1] = (
+                previous_start,
+                max(previous_end, clipped_end),
             )
+        else:
+            clipped_gaps.append((clipped_start, clipped_end))
 
-        # 通信途絶より後に計測可能な区間があれば追加する。
-        if gap_end < end_at:
-            segments.append((gap_end, end_at))
+    return clipped_gaps
+
+
+# 除外区間を取り除き、計測できる時間帯の一覧を作る。
+def _build_available_segments(start_at, end_at, gaps):
+    segments = []
+    current_at = start_at
+
+    # 除外区間の前後を、計測可能な区間として切り出す。
+    for gap_start, gap_end in gaps:
+        if current_at < gap_start:
+            segments.append(
+                (current_at, gap_start - timedelta(microseconds=1))
+            )
+        current_at = max(current_at, gap_end)
+
+    # 最後の除外区間から生成終了時刻までに計測可能な時間があれば追加する。
+    if current_at < end_at:
+        segments.append((current_at, end_at))
+
+    # 除外区間がなければ、生成期間全体を計測可能な区間にする。
+    if not gaps:
+        segments.append((start_at, end_at))
+
+    return segments
+
+
+# 通信途絶の時間を避け、指定件数分の計測時刻を配置する。
+def build_measurement_times(
+    start_at,
+    end_at,
+    count,
+    gap=None,
+    additional_gaps=None,
+):
+    # 通信途絶などの区間を整理し、計測可能な時間帯を求める。
+    gaps = _normalize_gaps(
+        start_at,
+        end_at,
+        gap=gap,
+        additional_gaps=additional_gaps,
+    )
+    segments = _build_available_segments(start_at, end_at, gaps)
 
     # 計測できる区間がない場合は、呼び出し元にエラーを知らせる。
     if not segments:
-        raise ValueError("通信途絶を除く計測可能な時間がありません。")
+        raise ValueError("除外区間を避けて計測できる時間がありません。")
 
     # 1件だけの場合は、最後の計測可能時刻を返す。
     if count == 1:
         return [segments[-1][1]]
 
-    # 通信途絶の時間を除いた、計測可能な時間の合計を求める。
+    # 除外区間を除いた、計測可能時間の合計を求める。
     active_seconds = sum(
         (segment_end - segment_start).total_seconds()
         for segment_start, segment_end in segments
@@ -75,7 +126,7 @@ def build_measurement_times(start_at, end_at, count, gap=None):
     for index in range(count):
         remaining_seconds = active_seconds * index / (count - 1)
 
-        # 経過時間が含まれる区間を探し、実際の日時に変換する。
+        # 経過時間が含まれる区間を探し、実際の日時へ変換する。
         for segment_start, segment_end in segments:
             segment_seconds = (segment_end - segment_start).total_seconds()
             if remaining_seconds <= segment_seconds:
@@ -84,14 +135,14 @@ def build_measurement_times(start_at, end_at, count, gap=None):
                 )
                 break
 
-            # 現在の区間を通過した分を差し引き、次の区間を調べる。
+            # 区間を通過した分を差し引き、次の区間を調べる。
             remaining_seconds -= segment_seconds
 
     # 全件の計測時刻を作成してから呼び出し元へ返す。
     return times
 
 
-# 設定変更と通信途絶を考慮し、計測間隔に沿った時系列を作る。
+# 設定変更と複数の除外区間を考慮し、計測間隔に沿った時系列を作る。
 def build_interval_measurement_times(
     start_at,
     end_at,
@@ -99,10 +150,31 @@ def build_interval_measurement_times(
     gap=None,
     change_at=None,
     changed_interval_seconds=None,
+    additional_gaps=None,
 ):
-    # 生成開始時刻を最初の計測時刻にする。
-    times = [start_at]
-    current_at = start_at
+    # 通信途絶などの区間を整理する。
+    gaps = _normalize_gaps(
+        start_at,
+        end_at,
+        gap=gap,
+        additional_gaps=additional_gaps,
+    )
+
+    # 開始時刻が除外区間なら、その終了時刻を最初の計測時刻にする。
+    first_gap = next(
+        (
+            (gap_start, gap_end)
+            for gap_start, gap_end in gaps
+            if gap_start <= start_at < gap_end
+        ),
+        None,
+    )
+    if first_gap is None:
+        times = [start_at]
+        current_at = start_at
+    else:
+        current_at = first_gap[1]
+        times = [current_at] if current_at <= end_at else []
 
     while True:
         # 設定変更時刻を過ぎたら、変更後の計測間隔を使う。
@@ -121,13 +193,10 @@ def build_interval_measurement_times(
         if change_at is not None and current_at < change_at < next_at:
             next_at = change_at
 
-        # 通信途絶に入る場合は、途絶終了時刻まで計測時刻を進める。
-        if gap is not None:
-            gap_start = max(start_at, gap[0])
-            gap_end = min(end_at, gap[1])
+        # 次の計測予定が除外区間に入る場合は、区間の終了時刻まで進める。
+        for gap_start, gap_end in gaps:
             if (
-                gap_start < gap_end
-                and current_at < gap_end
+                current_at < gap_end
                 and next_at >= gap_start
             ):
                 next_at = gap_end
