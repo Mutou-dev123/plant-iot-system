@@ -12,7 +12,7 @@ import random
 
 from django.utils import timezone
 
-from dashboard.services.sample_data_generator import JAPAN_TZ
+from dashboard.services.sample_data.generator import JAPAN_TZ
 
 
 # 前日の天気が続きやすい日別の天気設定を作る。

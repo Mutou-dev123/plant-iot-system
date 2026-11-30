@@ -6,19 +6,19 @@ import sys
 
 from django.core.management.base import BaseCommand, CommandError
 
-from dashboard.services.sample_data_generator import (
+from dashboard.services.sample_data.generator import (
     build_device_specs,
     build_interval_measurement_times,
     build_measurement_times,
     get_generation_window,
 )
-from dashboard.services.sample_data_scenario import (
+from dashboard.services.sample_data.scenario import (
     get_communication_gap,
     get_config_applied_at,
     get_device_end_at,
     get_no_log_gap,
 )
-from dashboard.services.sample_data_repository import (
+from dashboard.services.sample_data.repository import (
     create_sample_plants,
     create_sample_devices,
     clear_sample_data,

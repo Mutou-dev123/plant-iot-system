@@ -23,15 +23,15 @@ from dashboard.models import (
     PlantMaster,
     SensorLog,
 )
-from dashboard.services.sample_data_environment import build_daily_weather
-from dashboard.services.sample_data_generator import JAPAN_TZ
-from dashboard.services.sample_data_scenario import (
+from dashboard.services.sample_data.environment import build_daily_weather
+from dashboard.services.sample_data.generator import JAPAN_TZ
+from dashboard.services.sample_data.scenario import (
     get_config_applied_at,
     get_device_end_at,
     get_effective_device_spec,
     get_sample_plant_at,
 )
-from dashboard.services.sample_data_sensor import build_sample_sensor_log
+from dashboard.services.sample_data.sensor import build_sample_sensor_log
 
 
 # サンプル用の植物マスタと、通常・アーカイブ済みの植物を作成する。

@@ -15,8 +15,8 @@ from datetime import timedelta
 
 from dashboard.models import SensorLog
 from dashboard.services.conversion_service import ConversionService
-from dashboard.services.sample_data_environment import calculate_soil_raw
-from dashboard.services.sample_data_generator import JAPAN_TZ
+from dashboard.services.sample_data.environment import calculate_soil_raw
+from dashboard.services.sample_data.generator import JAPAN_TZ
 
 
 # 1回分のraw値を生成し、変換済みの値とともにログオブジェクトを作る。

@@ -14,7 +14,7 @@ from datetime import datetime, time, timedelta
 
 from django.utils import timezone
 
-from dashboard.services.sample_data_generator import JAPAN_TZ
+from dashboard.services.sample_data.generator import JAPAN_TZ
 
 
 # デバイスの接続状況に合わせて、ログ生成の終了時刻を返す。
