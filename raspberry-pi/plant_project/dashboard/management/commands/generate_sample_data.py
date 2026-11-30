@@ -2,6 +2,8 @@
 # センサーログ生成コマンド
 # ==========================================
 
+import sys
+
 from django.core.management.base import BaseCommand, CommandError
 
 from dashboard.services.sample_data_generator import (
@@ -79,7 +81,7 @@ class Command(BaseCommand):
         # サンプルデータの削除
         if options["clear"]:
             self.stdout.write("サンプルデータを削除します。続行しますか？ [y/N]")
-            if self.stdin.readline().strip().lower() not in ("y", "yes"):
+            if sys.stdin.readline().strip().lower() not in ("y", "yes"):
                 self.stdout.write("削除をキャンセルしました。")
                 return
 
@@ -169,7 +171,7 @@ class Command(BaseCommand):
             return
 
         self.stdout.write("既存のサンプルデータを置き換えて生成します。続行しますか？ [y/N]")
-        if self.stdin.readline().strip().lower() not in ("y", "yes"):
+        if sys.stdin.readline().strip().lower() not in ("y", "yes"):
             self.stdout.write("生成をキャンセルしました。")
             return
 
