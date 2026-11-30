@@ -2,18 +2,8 @@
 # センサーログ生成コマンド
 # ==========================================
 
-from django.db import transaction
 from django.core.management.base import BaseCommand, CommandError
 
-from dashboard.models import (
-    DailySensorSummary,
-    DailySensorAggregationTask,
-    Device,
-    Plant,
-    PlantMaster,
-    SensorLog,
-    
-)
 from dashboard.services.sample_data_generator import (
     build_device_specs,
     build_interval_measurement_times,
@@ -28,8 +18,9 @@ from dashboard.services.sample_data_scenario import (
 from dashboard.services.sample_data_repository import (
     create_sample_plants,
     create_sample_devices,
+    clear_sample_data,
+    register_sample_logs,
 )
-from dashboard.services.sample_data_repository import register_sample_logs
 
 
 class Command(BaseCommand):
@@ -188,74 +179,3 @@ class Command(BaseCommand):
         )
 
         self.stdout.write(f"登録されたログ数: {registered_log_count:,}件")
-
-# 計測間隔または指定件数から、通信途絶を考慮したログ件数を計算する。
-def get_log_count(start_at, end_at, interval_seconds, requested_count, gap=None):
-    if requested_count is not None:
-        return requested_count
-
-    active_seconds = (end_at - start_at).total_seconds()
-    if gap is not None:
-        gap_start = max(start_at, gap[0])
-        gap_end = min(end_at, gap[1])
-        if gap_start < gap_end:
-            active_seconds -= (gap_end - gap_start).total_seconds()
-
-    return int(active_seconds // interval_seconds) + 1
-
-    # 集計状態表示で失敗タスクを確認できるよう、失敗状態を1件作る。
-    failed_task_date = no_log_date - timedelta(days=1)
-    DailySensorAggregationTask.objects.update_or_create(
-        device=first_device,
-        plant=first_device.plant,
-        summary_date=failed_task_date,
-        defaults={
-            "status": DailySensorAggregationTask.Status.FAILED,
-            "attempt_count": 1,
-            "last_attempt_at": timezone.now(),
-            "last_error": "サンプル用の失敗状態確認",
-        },
-    )
-
-    return registered_log_count
-
-# サンプルデバイスと植物に紐づくログ・集計データを削除する。
-@transaction.atomic
-def clear_sample_data():
-    device_ids = list(
-        Device.objects.filter(
-            device_name__startswith="サンプル用デバイス"
-        ).values_list("id", flat=True)
-    )
-
-    log_count = SensorLog.objects.filter(device_id__in=device_ids).count()
-    summary_count = DailySensorSummary.objects.filter(
-        device_id__in=device_ids
-    ).count()
-    task_count = DailySensorAggregationTask.objects.filter(
-        device_id__in=device_ids
-    ).count()
-    device_count = len(device_ids)
-
-    SensorLog.objects.filter(device_id__in=device_ids).delete()
-    DailySensorSummary.objects.filter(device_id__in=device_ids).delete()
-    DailySensorAggregationTask.objects.filter(
-        device_id__in=device_ids
-    ).delete()
-    Device.objects.filter(id__in=device_ids).delete()
-
-    Plant.objects.filter(
-        custom_name__in=[
-            "サンプル用パキラ",
-            "サンプル用ポトス",
-            "アーカイブ済みサンプル植物",
-        ]
-    ).delete()
-    PlantMaster.objects.filter(name="サンプル用観葉植物").delete()
-
-    return {
-        "devices": device_count,
-        "logs": log_count,
-        "summaries": summary_count,
-        "tasks": task_count,
-    }

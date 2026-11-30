@@ -6,6 +6,8 @@
 #
 # ・植物マスタと通常／アーカイブ済み植物の登録
 # ・サンプルデバイスの設定と植物への紐づけ
+# ・センサーログと日別集計タスクの登録
+# ・サンプルデータだけを対象にした削除
 
 from datetime import timedelta
 import random
@@ -14,6 +16,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from dashboard.models import (
+    DailySensorSummary,
     DailySensorAggregationTask,
     Device,
     Plant,
@@ -278,3 +281,50 @@ def register_sample_logs(
 
     # 登録したセンサーログの合計件数を呼び出し元へ返す。
     return registered_log_count
+
+
+# サンプルデバイスと植物に紐づくログ・集計データを削除する。
+@transaction.atomic
+def clear_sample_data():
+    # サンプル用デバイスのIDを取得し、関連データの削除対象を限定する。
+    device_ids = list(
+        Device.objects.filter(
+            device_name__startswith="サンプル用デバイス"
+        ).values_list("id", flat=True)
+    )
+
+    # 削除結果を表示するため、削除前に各データの件数を数える。
+    log_count = SensorLog.objects.filter(device_id__in=device_ids).count()
+    summary_count = DailySensorSummary.objects.filter(
+        device_id__in=device_ids
+    ).count()
+    task_count = DailySensorAggregationTask.objects.filter(
+        device_id__in=device_ids
+    ).count()
+    device_count = len(device_ids)
+
+    # 外部キーで参照されているデータから順に削除する。
+    SensorLog.objects.filter(device_id__in=device_ids).delete()
+    DailySensorSummary.objects.filter(device_id__in=device_ids).delete()
+    DailySensorAggregationTask.objects.filter(
+        device_id__in=device_ids
+    ).delete()
+    Device.objects.filter(id__in=device_ids).delete()
+
+    # サンプル用の植物と植物マスタを削除する。
+    Plant.objects.filter(
+        custom_name__in=[
+            "サンプル用パキラ",
+            "サンプル用ポトス",
+            "アーカイブ済みサンプル植物",
+        ]
+    ).delete()
+    PlantMaster.objects.filter(name="サンプル用観葉植物").delete()
+
+    # 削除した件数を呼び出し元へ返す。
+    return {
+        "devices": device_count,
+        "logs": log_count,
+        "summaries": summary_count,
+        "tasks": task_count,
+    }
