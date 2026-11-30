@@ -7,7 +7,28 @@
 # ・植物マスタと通常／アーカイブ済み植物の登録
 # ・サンプルデバイスの設定と植物への紐づけ
 
-from dashboard.models import Device, Plant, PlantMaster
+from datetime import timedelta
+import random
+
+from django.db import transaction
+from django.utils import timezone
+
+from dashboard.models import (
+    DailySensorAggregationTask,
+    Device,
+    Plant,
+    PlantMaster,
+    SensorLog,
+)
+from dashboard.services.sample_data_environment import build_daily_weather
+from dashboard.services.sample_data_generator import JAPAN_TZ
+from dashboard.services.sample_data_scenario import (
+    get_config_applied_at,
+    get_device_end_at,
+    get_effective_device_spec,
+    get_sample_plant_at,
+)
+from dashboard.services.sample_data_sensor import build_sample_sensor_log
 
 
 # サンプル用の植物マスタと、通常・アーカイブ済みの植物を作成する。
@@ -86,3 +107,174 @@ def create_sample_devices(device_specs, plants):
 
     # 登録または更新したデバイスを呼び出し元へ返す。
     return registered_devices
+
+
+# 生成したログを一括登録し、日別集計タスクと最終通信日時を更新する。
+@transaction.atomic
+def register_sample_logs(
+    registered_devices,
+    device_specs,
+    measurement_times_by_device,
+    start_at,
+    end_at,
+):
+    # 固定seedでログ値を生成し、同じ条件で結果を再現できるようにする。
+    rng = random.Random(88)
+    weather_by_day = build_daily_weather(start_at, end_at)
+    registered_log_count = 0
+
+    # サンプルデバイスの担当先として使う、通常状態の植物を取得する。
+    active_plants = list(
+        Plant.objects.filter(
+            custom_name__in=["サンプル用パキラ", "サンプル用ポトス"]
+        ).order_by("id")
+    )
+
+    # デバイスごとにログを生成して登録する。
+    for device_index, (device, device_spec, measured_times) in enumerate(zip(
+        registered_devices,
+        device_specs,
+        measurement_times_by_device,
+    )):
+        # 接続状態と設定変更時刻を、今回のデバイス用に決める。
+        device_end_at = get_device_end_at(end_at, device_spec)
+        config_applied_at = get_config_applied_at(
+            start_at,
+            device_end_at,
+            device_index,
+        )
+
+        # 現在の担当植物を起点に、付け替え後の植物を選ぶ。
+        current_plant_index = next(
+            index
+            for index, plant in enumerate(active_plants)
+            if plant.pk == device.plant_id
+        )
+        replacement_plant = active_plants[
+            (current_plant_index + 1) % len(active_plants)
+        ]
+
+        # 生成期間の65%地点で担当植物を付け替える。
+        reassignment_at = start_at + (device_end_at - start_at) * 0.65
+
+        # センサー値を前回値から連続して変化させるための状態を初期化する。
+        sensor_state = {
+            "last_measured_at": None,
+            "temperature_offset": 0.0,
+            "humidity_offset": 0.0,
+            "soil_offset": 0.0,
+        }
+
+        logs = []
+        for measured_at in measured_times:
+            # 計測時刻に応じて、そのログに紐づける植物を決める。
+            plant = get_sample_plant_at(
+                device,
+                measured_at,
+                reassignment_at,
+                replacement_plant,
+            )
+
+            # 設定変更の適用後なら、変更後のセンサー状態を使う。
+            effective_device_spec = get_effective_device_spec(
+                device_spec,
+                measured_at,
+                device_index,
+                config_applied_at,
+            )
+
+            # センサー値を作り、登録用ログ一覧に追加する。
+            logs.append(
+                build_sample_sensor_log(
+                    device,
+                    effective_device_spec,
+                    plant,
+                    start_at,
+                    measured_at,
+                    rng,
+                    weather_by_day,
+                    sensor_state,
+                )
+            )
+
+        # 大量のログをまとめて登録し、登録件数を加算する。
+        SensorLog.objects.bulk_create(logs, batch_size=1000)
+        registered_log_count += len(logs)
+
+        # ログの植物と日本時間の日付ごとに、未処理タスクを作る。
+        task_keys = {
+            (
+                log.plant_id,
+                timezone.localdate(log.measured_at, timezone=JAPAN_TZ),
+            )
+            for log in logs
+        }
+        plant_by_id = {plant.pk: plant for plant in active_plants}
+
+        for plant_id, summary_date in task_keys:
+            DailySensorAggregationTask.objects.update_or_create(
+                device=device,
+                plant=plant_by_id[plant_id],
+                summary_date=summary_date,
+                defaults={
+                    "status": DailySensorAggregationTask.Status.PENDING,
+                    "last_error": "",
+                },
+            )
+
+        # 最終ログの計測時刻と、付け替え後の担当植物をデバイスへ反映する。
+        device.last_seen_at = measured_times[-1]
+        device.plant = replacement_plant
+
+        # 1台目は設定変更後のセンサー状態とバージョンを保存する。
+        if device_index == 0:
+            device.desired_soil_enabled = False
+            device.reported_soil_enabled = False
+            device.config_version = 2
+            device.applied_config_version = 2
+            device.interval_seconds = device_spec["interval_seconds"] * 2
+
+        device.save(update_fields=[
+            "last_seen_at",
+            "plant",
+            "desired_soil_enabled",
+            "reported_soil_enabled",
+            "config_version",
+            "applied_config_version",
+            "interval_seconds",
+        ])
+
+    # ログがない日の集計結果を確認するため、期間直前に未処理タスクを作る。
+    first_device = registered_devices[0]
+    no_log_date = (
+        timezone.localdate(start_at, timezone=JAPAN_TZ)
+        - timedelta(days=1)
+    )
+    DailySensorAggregationTask.objects.update_or_create(
+        device=first_device,
+        plant=first_device.plant,
+        summary_date=no_log_date,
+        defaults={
+            "status": DailySensorAggregationTask.Status.PENDING,
+            "attempt_count": 0,
+            "last_attempt_at": None,
+            "last_error": "",
+        },
+    )
+
+    # 集計状態表示で失敗タスクを確認できるよう、失敗状態を1件作る。
+    failed_task_date = no_log_date - timedelta(days=1)
+    DailySensorAggregationTask.objects.update_or_create(
+        device=first_device,
+        plant=first_device.plant,
+        summary_date=failed_task_date,
+        defaults={
+            "status": DailySensorAggregationTask.Status.FAILED,
+            "attempt_count": 1,
+            "last_attempt_at": timezone.now(),
+            "last_error": "サンプル用の失敗状態確認",
+        },
+    )
+
+    # 登録したセンサーログの合計件数を呼び出し元へ返す。
+    return registered_log_count

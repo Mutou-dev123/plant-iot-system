@@ -2,10 +2,6 @@
 # センサーログ生成コマンド
 # ==========================================
 
-from datetime import timedelta
-import random
-
-from django.utils import timezone
 from django.db import transaction
 from django.core.management.base import BaseCommand, CommandError
 
@@ -14,11 +10,11 @@ from dashboard.models import (
     DailySensorAggregationTask,
     Device,
     Plant,
+    PlantMaster,
     SensorLog,
     
 )
 from dashboard.services.sample_data_generator import (
-    JAPAN_TZ,
     build_device_specs,
     build_interval_measurement_times,
     build_measurement_times,
@@ -28,18 +24,12 @@ from dashboard.services.sample_data_scenario import (
     get_communication_gap,
     get_config_applied_at,
     get_device_end_at,
-    get_effective_device_spec,
-    get_sample_plant_at,
 )
-from dashboard.services.sample_data_environment import (
-    build_daily_weather,
-    calculate_soil_raw,
-)
-from dashboard.services.sample_data_sensor import build_sample_sensor_log
 from dashboard.services.sample_data_repository import (
     create_sample_plants,
     create_sample_devices,
 )
+from dashboard.services.sample_data_repository import register_sample_logs
 
 
 class Command(BaseCommand):
@@ -212,137 +202,6 @@ def get_log_count(start_at, end_at, interval_seconds, requested_count, gap=None)
             active_seconds -= (gap_end - gap_start).total_seconds()
 
     return int(active_seconds // interval_seconds) + 1
-
-# 生成したログを一括登録し、日別集計タスクと最終通信時刻を更新する。
-@transaction.atomic
-def register_sample_logs(registered_devices, device_specs, measurement_times_by_device, start_at, end_at):
-    rng = random.Random(88)
-    weather_by_day = build_daily_weather(start_at, end_at)
-    registered_log_count = 0
-
-    active_plants = list(
-        Plant.objects.filter(
-            custom_name__in=["サンプル用パキラ", "サンプル用ポトス"]
-        ).order_by("id")
-    )
-
-    for device_index, (device, device_spec, measured_times) in enumerate(zip(
-        registered_devices,
-        device_specs,
-        measurement_times_by_device,
-    )):
-        device_end_at = get_device_end_at(end_at, device_spec)
-        config_applied_at = get_config_applied_at(
-            start_at,
-            device_end_at,
-            device_index,
-        )
-
-        current_plant_index = next(
-            index
-            for index, plant in enumerate(active_plants)
-            if plant.pk == device.plant_id
-        )
-        replacement_plant = active_plants[
-            (current_plant_index + 1) % len(active_plants)
-        ]
-        reassignment_at = start_at + (device_end_at - start_at) * 0.65
-
-        sensor_state = {
-            "last_measured_at": None,
-            "temperature_offset": 0.0,
-            "humidity_offset": 0.0,
-            "soil_offset": 0.0,
-        }
-
-        logs = []
-        for measured_at in measured_times:
-            plant = get_sample_plant_at(
-                device,
-                measured_at,
-                reassignment_at,
-                replacement_plant,
-            )
-            effective_device_spec = get_effective_device_spec(
-                device_spec,
-                measured_at,
-                device_index,
-                config_applied_at,
-            )
-            logs.append(
-                build_sample_sensor_log(
-                    device,
-                    effective_device_spec,
-                    plant,
-                    start_at,
-                    measured_at,
-                    rng,
-                    weather_by_day,
-                    sensor_state,
-                )
-            )
-
-        SensorLog.objects.bulk_create(logs, batch_size=1000)
-        registered_log_count += len(logs)
-
-        # ログの植物と日本時間の日付ごとに、未処理タスクを作る。
-        task_keys = {
-            (
-                log.plant_id,
-                timezone.localdate(log.measured_at, timezone=JAPAN_TZ),
-            )
-            for log in logs
-        }
-        plant_by_id = {plant.pk: plant for plant in active_plants}
-
-        for plant_id, summary_date in task_keys:
-            DailySensorAggregationTask.objects.update_or_create(
-                device=device,
-                plant=plant_by_id[plant_id],
-                summary_date=summary_date,
-                defaults={
-                    "status": DailySensorAggregationTask.Status.PENDING,
-                    "last_error": "",
-                },
-            )
-
-        device.last_seen_at = measured_times[-1]
-        device.plant = replacement_plant
-
-        if device_index == 0:
-            device.desired_soil_enabled = False
-            device.reported_soil_enabled = False
-            device.config_version = 2
-            device.applied_config_version = 2
-            device.interval_seconds = device_spec["interval_seconds"] * 2
-
-        device.save(update_fields=[
-            "last_seen_at",
-            "plant",
-            "desired_soil_enabled",
-            "reported_soil_enabled",
-            "config_version",
-            "applied_config_version",
-            "interval_seconds",
-        ])
-
-    # ログがない日の集計結果を確認するため、期間直前に未処理タスクを作る。
-    first_device = registered_devices[0]
-    no_log_date = (
-        timezone.localdate(start_at, timezone=JAPAN_TZ)
-        - timedelta(days=1)
-    )
-    DailySensorAggregationTask.objects.update_or_create(
-        device=first_device,
-        plant=first_device.plant,
-        summary_date=no_log_date,
-        defaults={
-            "status": DailySensorAggregationTask.Status.PENDING,
-            "attempt_count": 0,
-            "last_attempt_at": None,
-            "last_error": "",
-        },
-    )
 
     # 集計状態表示で失敗タスクを確認できるよう、失敗状態を1件作る。
     failed_task_date = no_log_date - timedelta(days=1)
