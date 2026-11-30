@@ -25,6 +25,13 @@ from dashboard.services.sample_data_generator import (
     build_measurement_times,
     get_generation_window,
 )
+from dashboard.services.sample_data_scenario import (
+    get_communication_gap,
+    get_config_applied_at,
+    get_device_end_at,
+    get_effective_device_spec,
+    get_sample_plant_at,
+)
 from dashboard.services.conversion_service import ConversionService
 
 
@@ -267,41 +274,6 @@ def create_sample_devices(device_specs, plants):
 
     return registered_devices
 
-# デバイスの接続状況に合わせて、ログ生成の終了時刻を返す。
-def get_device_end_at(end_at, device_spec):
-    if device_spec["is_online"]:
-        return end_at
-
-    return end_at - timedelta(hours=3)
-
-# 1台目の設定変更が適用される時刻を返す。
-def get_config_applied_at(start_at, end_at, device_index):
-    if device_index != 0:
-        return None
-
-    return start_at + (end_at - start_at) * 0.60
-
-# 1台目に再現する昨日の通信途絶時間を返す。
-def get_communication_gap(start_at, end_at, device_index):
-    if device_index != 0:
-        return None
-
-    yesterday = timezone.localdate(end_at, timezone=JAPAN_TZ) - timedelta(days=1)
-    gap_start = datetime.combine(yesterday, time(11), tzinfo=JAPAN_TZ)
-    gap_end = datetime.combine(yesterday, time(14), tzinfo=JAPAN_TZ)
-
-    if gap_end <= start_at or gap_start >= end_at:
-        return None
-
-    return gap_start, gap_end
-
-# 計測時刻に応じて、付け替え前後の担当植物を返す。
-def get_sample_plant_at(device, measured_at, reassignment_at, replacement_plant):
-    if measured_at < reassignment_at:
-        return device.plant
-
-    return replacement_plant
-
 # 前日の天気が続きやすい日別の天気設定を作る。
 def build_daily_weather(start_at, end_at):
     rng = random.Random(8801)
@@ -343,16 +315,6 @@ def calculate_soil_raw(start_at, measured_at):
     ).total_seconds() / 86400
 
     return 800 + days_since_watering * 400
-
-# 設定適用後のセンサー有効状態を、計測時刻に応じて返す。
-def get_effective_device_spec(device_spec, measured_at, device_index, config_applied_at):
-    effective_spec = dict(device_spec)
-
-    if device_index == 0 and measured_at >= config_applied_at:
-        effective_spec["soil_enabled"] = False
-        effective_spec["interval_seconds"] *= 2
-
-    return effective_spec
 
 # 1回分のraw値を生成し、変換済みの値とともにログオブジェクトを作る。
 def build_sample_sensor_log(device, device_spec, plant, start_at, measured_at, rng, weather_by_day, sensor_state):
