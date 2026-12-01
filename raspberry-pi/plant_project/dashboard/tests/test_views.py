@@ -4,6 +4,7 @@
 # - 復元時のデバイスの割当と、アーカイブ・復元のHTTPメソッド
 
 from datetime import timedelta
+from urllib.parse import urlencode
 
 from django.test import TestCase
 from django.urls import reverse
@@ -104,3 +105,61 @@ class DashboardChartTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["temp_data"], [None, 21, 21, 23, 23])
         self.assertEqual(response.context["humidity_data"], [None, 40, 40, 45, 45])
+
+
+class WebAuthenticationTests(TestCase):
+
+    # 未ログインで画面を開くと、元のURLを保持してログイン画面に移動する。
+    def test_anonymous_user_is_redirected_to_login(self):
+        plant = Plant.objects.create(custom_name="テスト植物")
+        device = Device.objects.create(device_name="test_device")
+        routes = (
+            ("dashboard", []),
+            ("daily_summary_list", []),
+            ("plant_list", []),
+            ("plant_archived_list", []),
+            ("plant_create", []),
+            ("plant_detail", [plant.pk]),
+            ("plant_edit", [plant.pk]),
+            ("device_list", []),
+            ("device_create", []),
+            ("device_detail", [device.pk]),
+            ("device_edit", [device.pk]),
+        )
+
+        for name, args in routes:
+            with self.subTest(name=name):
+                url = reverse(name, args=args)
+                query = urlencode({"next": url}, safe="/")
+
+                self.assertRedirects(
+                    self.client.get(url),
+                    f"/accounts/login/?{query}",
+                    fetch_redirect_response=False,
+                )
+
+    # 未ログインのPOSTでは、植物のアーカイブやデバイスの削除はできない。
+    def test_anonymous_post_does_not_change_data(self):
+        plant = Plant.objects.create(custom_name="テスト植物")
+        device = Device.objects.create(device_name="test_device")
+        routes = (
+            ("plant_archive", plant.pk),
+            ("device_delete", device.pk),
+        )
+
+        for name, pk in routes:
+            with self.subTest(name=name):
+                url = reverse(name, args=[pk])
+                query = urlencode({"next": url}, safe="/")
+
+                self.assertRedirects(
+                    self.client.post(url),
+                    f"/accounts/login/?{query}",
+                    fetch_redirect_response=False,
+                )
+
+        plant.refresh_from_db()
+        with self.subTest(operation="plant_archive"):
+            self.assertFalse(plant.is_archived)
+        with self.subTest(operation="device_delete"):
+            self.assertTrue(Device.objects.filter(pk=device.pk).exists())
