@@ -56,7 +56,7 @@ class Command(BaseCommand):
             "--days",
             type=int,
             default=7,
-            help="今日含めて生成する日数（省略時: 7日前から今日まで）",
+            help="生成期間の日数（開始日は今日から指定日数前、終了は現在時刻。省略時: 7）",
         )
         parser.add_argument(
             "--dry-run",
