@@ -29,15 +29,17 @@
 
     <header>
 
-        <button
-            id="menu-button"
-            type="button"
-            aria-label="メニューを開閉"
-            aria-expanded="false"
-            aria-controls="sidebar"
-        >
-            <i data-lucide="menu" aria-hidden="true"></i>
-        </button>
+        {% if user.is_authenticated %}
+            <button
+                id="menu-button"
+                type="button"
+                aria-label="メニューを開閉"
+                aria-expanded="false"
+                aria-controls="sidebar"
+            >
+                <i data-lucide="menu" aria-hidden="true"></i>
+            </button>
+        {% endif %}
 
         <h2>
             <a href="{% url 'dashboard' %}" aria-label="ObserLeaf ダッシュボードへ">
@@ -52,40 +54,52 @@
 
     </header>
 
-    <!-- サイドメニュー -->
-    <nav id="sidebar">
+    {% if user.is_authenticated %}
+        <!-- サイドメニュー -->
+        <nav id="sidebar">
 
-        <ul>
+            <ul>
 
-            <li>
-                <a href="{% url 'dashboard' %}">
-                    <i data-lucide="layout-dashboard" aria-hidden="true"></i>
-                    ダッシュボード
-                </a>
-            </li>
+                <li>
+                    <a href="{% url 'dashboard' %}">
+                        <i data-lucide="layout-dashboard" aria-hidden="true"></i>
+                        ダッシュボード
+                    </a>
+                </li>
 
-            <li>
-                <a href="{% url 'daily_summary_list' %}">
-                    <i data-lucide="calendar-days" aria-hidden="true"></i>
-                    センサー推移
-                </a>
-            </li>
+                <li>
+                    <a href="{% url 'daily_summary_list' %}">
+                        <i data-lucide="calendar-days" aria-hidden="true"></i>
+                        センサー推移
+                    </a>
+                </li>
 
-            <li>
-                <a href="{% url 'plant_list' %}">
-                    <i data-lucide="sprout" aria-hidden="true"></i>
-                    植物一覧
-                </a>
-            </li>
+                <li>
+                    <a href="{% url 'plant_list' %}">
+                        <i data-lucide="sprout" aria-hidden="true"></i>
+                        植物一覧
+                    </a>
+                </li>
 
-            <li>
-                <a href="{% url 'device_list' %}">
-                    <i data-lucide="cpu" aria-hidden="true"></i>
-                    デバイス一覧
-                </a>
-            </li>
-        </ul>
-    </nav>
+                <li>
+                    <a href="{% url 'device_list' %}">
+                        <i data-lucide="cpu" aria-hidden="true"></i>
+                        デバイス一覧
+                    </a>
+                </li>
+
+                <li>
+                    <form method="post" action="{% url 'logout' %}">
+                        {% csrf_token %}
+                        <button type="submit">
+                            <i data-lucide="log-out" aria-hidden="true"></i>
+                            ログアウト
+                        </button>
+                    </form>
+                </li>
+            </ul>
+        </nav>
+    {% endif %}
 
     <main>
 
@@ -106,6 +120,6 @@
     <!-- ページごとのJS -->
     {% block js %}
     {% endblock %}
-    
+
 </body>
 </html>

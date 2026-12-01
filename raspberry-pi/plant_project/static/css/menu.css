@@ -49,3 +49,20 @@ main.shift {
     margin-left: 250px;
 
 }
+
+#sidebar li button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 15px 20px;
+    border: 0;
+    background: none;
+    color: #2f5d34;
+    font: inherit;
+    cursor: pointer;
+}
+
+#sidebar li button:hover {
+    background: #e9f7e5;
+}
