@@ -7,6 +7,8 @@
     left: -250px;
     z-index: 1000;
     overflow-y: auto;
+    display: flex;
+    flex-direction: column;
 
     width: 250px;
     height: calc(100% - 60px);
@@ -25,6 +27,11 @@
     list-style: none;
     margin: 0;
     padding: 0;
+    flex-shrink: 0;
+}
+
+#sidebar > .sidebar-account {
+    margin-top: auto;
 }
 
 #sidebar li a {
