@@ -2,16 +2,17 @@
 # デバイス管理ビュー
 # ==========================================
 
+from django.contrib.auth.decorators import login_required
 from django.shortcuts import render, redirect, get_object_or_404
 
 from dashboard.models import Device
-
 from dashboard.forms import DeviceForm
 
 
 # ==========================================
 # 1. 一覧
 # ==========================================
+@login_required
 def device_list(request):
 
     devices = Device.objects.all()
@@ -30,6 +31,7 @@ def device_list(request):
 # ==========================================
 # 2. 詳細
 # ==========================================
+@login_required
 def device_detail(request, device_id):
 
     device = get_object_or_404(
@@ -64,6 +66,7 @@ def device_detail(request, device_id):
 # ==========================================
 # 3. 作成
 # ==========================================
+@login_required
 def device_create(request):
 
     if request.method == "POST":
@@ -93,6 +96,7 @@ def device_create(request):
 # ==========================================
 # 4. 編集
 # ==========================================
+@login_required
 def device_edit(request, device_id):
 
     device = get_object_or_404(
@@ -133,6 +137,7 @@ def device_edit(request, device_id):
 # ==========================================
 # 5. 削除
 # ==========================================
+@login_required
 def device_delete(request, device_id):
 
     device = get_object_or_404(
