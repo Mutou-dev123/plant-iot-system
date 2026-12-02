@@ -6,6 +6,7 @@
 from datetime import timedelta
 from urllib.parse import urlencode
 
+from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -16,6 +17,8 @@ from dashboard.models import Device, Plant, SensorLog
 class PlantArchiveTests(TestCase):
 
     def setUp(self):
+        user = get_user_model().objects.create_user("owner")
+        self.client.force_login(user)
         self.plant = Plant.objects.create(custom_name="テスト植物")
         self.device = Device.objects.create(
             device_name="test_device",
@@ -84,6 +87,10 @@ class PlantArchiveTests(TestCase):
 
 
 class DashboardChartTests(TestCase):
+
+    def setUp(self):
+        user = get_user_model().objects.create_user(username="owner")
+        self.client.force_login(user)
 
     # 先頭の欠損は残し、有効性がある箇所から温度・湿度を前方補完する。
     def test_initial_chart_forward_fills_temperature_and_humidity(self):
