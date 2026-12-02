@@ -2,6 +2,7 @@
 # ダッシュボード画面ビュー
 # ==========================================
 
+from django.contrib.auth.decorators import login_required
 from django.shortcuts import render
 from django.utils import timezone
 
@@ -75,6 +76,7 @@ def check_environment(label, value, minimum, maximum, unit):
 # ==========================================
 # ダッシュボード
 # ==========================================
+@login_required
 def index(request):
 
     latest_log = (
