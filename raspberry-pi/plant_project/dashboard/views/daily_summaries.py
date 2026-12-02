@@ -1,3 +1,8 @@
+# ==========================================
+# 日別サマリ画面ビュー
+# ==========================================
+
+from django.contrib.auth.decorators import login_required
 from django.shortcuts import render
 
 from dashboard.forms import SensorTrendFilterForm
@@ -6,6 +11,7 @@ from dashboard.sensor_trend_periods import DEFAULT_TREND_PERIOD, TREND_PERIODS
 from dashboard.services.sensor_trend_service import METRICS, get_sensor_trends
 
 
+@login_required
 def daily_summary_list(request):
     template_name = "daily_summaries/daily_summary_list.html"
     form = SensorTrendFilterForm(

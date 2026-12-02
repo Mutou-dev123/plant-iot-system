@@ -2,20 +2,21 @@
 # 育成植物管理ビュー
 # ==========================================
 
+from django.contrib.auth.decorators import login_required
 from django.shortcuts import render, redirect, get_object_or_404
-
 from django.db import transaction
+from django.views.decorators.http import require_POST
 
 from dashboard.models import Device, Plant
-
 from dashboard.forms import PlantForm
-
-from django.views.decorators.http import require_POST
 
 
 # ==========================================
 # 1. 一覧
 # ==========================================
+
+# 通常
+@login_required
 def plant_list(request):
 
     plants = Plant.objects.filter(is_archived=False)
@@ -31,6 +32,8 @@ def plant_list(request):
         },
     )
 
+# アーカイブ済みのみ
+@login_required
 def plant_archived_list(request):
 
     plants = Plant.objects.filter(is_archived=True)
@@ -48,6 +51,7 @@ def plant_archived_list(request):
 # ==========================================
 # 2. 詳細
 # ==========================================
+@login_required
 def plant_detail(request, plant_id):
 
     plant = get_object_or_404(
@@ -69,6 +73,7 @@ def plant_detail(request, plant_id):
 # ==========================================
 # 3. 作成
 # ==========================================
+@login_required
 def plant_create(request):
 
     if request.method == "POST":
@@ -98,6 +103,7 @@ def plant_create(request):
 # ==========================================
 # 4. 編集
 # ==========================================
+@login_required
 def plant_edit(request, plant_id):
 
     plant = get_object_or_404(
@@ -138,6 +144,7 @@ def plant_edit(request, plant_id):
 # ==========================================
 # 5. アーカイブ化処理
 # ==========================================
+@login_required
 @require_POST
 @transaction.atomic
 def plant_archive(request, plant_id):
@@ -158,6 +165,7 @@ def plant_archive(request, plant_id):
 # ==========================================
 # 6. 復元処理
 # ==========================================
+@login_required
 @require_POST
 def plant_restore(request, plant_id):
 

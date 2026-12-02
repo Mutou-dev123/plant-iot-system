@@ -66,6 +66,7 @@ header h2 a:hover {
 
 header h2 {
     justify-self: center;
+    grid-column: 2;
 }
 
 #realtime-clock {
