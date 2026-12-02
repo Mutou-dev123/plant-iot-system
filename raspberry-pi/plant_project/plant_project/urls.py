@@ -27,7 +27,7 @@ urlpatterns = [
     ),
     path(
         'accounts/logout/',
-        auth_views.LoginView.as_view(next_page="login"),
+        auth_views.LogoutView.as_view(next_page="login"),
         name="logout",
     ),
     path('', include('dashboard.urls')),
