@@ -7,7 +7,7 @@ from datetime import timedelta
 from urllib.parse import urlencode
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -115,6 +115,63 @@ class DashboardChartTests(TestCase):
 
 
 class WebAuthenticationTests(TestCase):
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.credentials = {
+            "username": "test-owner",
+            "password": "local-test-password",
+        }
+        get_user_model().objects.create_user(**cls.credentials)
+
+    # ログイン後は元の画面に戻り、ログアウト後は再びログインが必要になる。
+    def test_login_and_logout(self):
+        client = Client(enforce_csrf_checks=True)
+        login_url = reverse("login")
+        logout_url = reverse("logout")
+        target = reverse("plant_list")
+        login_redirect = f"{login_url}?next={target}"
+
+        response = client.get(target, follow=True)
+        self.assertRedirects(response, login_redirect)
+        self.assertContains(response, f'name="next" value="{target}"')
+
+        response = client.post(
+            login_url,
+            {
+                **self.credentials,
+                "next": target,
+                "csrfmiddlewaretoken": client.cookies["csrftoken"].value,
+            },
+        )
+        self.assertRedirects(response, target)
+
+        self.assertEqual(client.get(logout_url).status_code, 405)
+        self.assertEqual(client.post(logout_url).status_code, 403)
+
+        response = client.post(
+            logout_url,
+            {"csrfmiddlewaretoken": client.cookies["csrftoken"].value},
+        )
+        self.assertRedirects(response, login_url)
+        self.assertRedirects(client.get(target), login_redirect)
+
+    # ログイン画面を直接開いた場合、ログイン後はダッシュボードへ移動する。
+    def test_login_without_next_redirects_to_dashboard(self):
+        response = self.client.post(reverse("login"), self.credentials)
+
+        self.assertRedirects(response, reverse("dashboard"))
+
+    # パスワードが誤っている場合はエラーが表示される。
+    def test_wrong_password_keeps_user_anonymous(self):
+        response = self.client.post(
+            reverse("login"),
+            {**self.credentials, "password": "wrong-password"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context["form"].non_field_errors())
+        self.assertFalse(response.wsgi_request.user.is_authenticated)
 
     # 未ログインで画面を開くと、元のURLを保持してログイン画面に移動する。
     def test_anonymous_user_is_redirected_to_login(self):
