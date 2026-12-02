@@ -6,6 +6,7 @@
     top: 60px;
     left: -250px;
     z-index: 1000;
+    overflow-y: auto;
 
     width: 250px;
     height: calc(100% - 60px);
@@ -65,4 +66,21 @@ main.shift {
 
 #sidebar li button:hover {
     background: #e9f7e5;
+}
+
+#sidebar .sidebar-user {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 15px 20px;
+    color: #2f5d34;
+}
+
+#sidebar .sidebar-user .lucide {
+    flex-shrink: 0;
+}
+
+#sidebar .sidebar-user span {
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
