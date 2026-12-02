@@ -135,6 +135,7 @@ class WebAuthenticationTests(TestCase):
         response = client.get(target, follow=True)
         self.assertRedirects(response, login_redirect)
         self.assertContains(response, f'name="next" value="{target}"')
+        self.assertNotContains(response, 'class="sidebar-user"')
 
         response = client.post(
             login_url,
@@ -145,6 +146,8 @@ class WebAuthenticationTests(TestCase):
             },
         )
         self.assertRedirects(response, target)
+        response = client.get(target)
+        self.assertContains(response, f'ログイン中：{self.credentials["username"]}')
 
         self.assertEqual(client.get(logout_url).status_code, 405)
         self.assertEqual(client.post(logout_url).status_code, 403)
@@ -154,7 +157,9 @@ class WebAuthenticationTests(TestCase):
             {"csrfmiddlewaretoken": client.cookies["csrftoken"].value},
         )
         self.assertRedirects(response, login_url)
-        self.assertRedirects(client.get(target), login_redirect)
+        response = client.get(target, follow=True)
+        self.assertRedirects(response, login_redirect)
+        self.assertNotContains(response, 'class="sidebar-user"')
 
     # ログイン画面を直接開いた場合、ログイン後はダッシュボードへ移動する。
     def test_login_without_next_redirects_to_dashboard(self):
