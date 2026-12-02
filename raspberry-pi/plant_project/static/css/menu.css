@@ -32,6 +32,7 @@
 
 #sidebar > .sidebar-account {
     margin-top: auto;
+    padding-bottom: 12px;
 }
 
 #sidebar li a {
@@ -73,6 +74,10 @@ main.shift {
 
 #sidebar li button:hover {
     background: #e9f7e5;
+}
+
+#sidebar .logout-label {
+    color: #b91c1c;
 }
 
 #sidebar .sidebar-user {
