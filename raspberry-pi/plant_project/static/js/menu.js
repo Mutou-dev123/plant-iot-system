@@ -5,25 +5,22 @@
 // 要素取得
 const menuButton = document.getElementById("menu-button");
 const sidebar = document.getElementById("sidebar");
-const main = document.querySelector("main");
 
 // ページによって要素がない場合は処理を終了する
-if (menuButton && sidebar && main) {
+if (menuButton && sidebar) {
     let closeTimer = null;
 
     // メニューを開き、ボタンの状態も更新する
     function openMenu() {
         clearTimeout(closeTimer);
         sidebar.classList.add("open");
-        main.classList.add("shift");
-        menuButton.setAttribute("aria-expanded-", "true");
+        menuButton.setAttribute("aria-expanded", "true");
     }
 
     // メニューを閉じ、ボタンの状態も更新する
     function closeMenu() {
         clearTimeout(closeTimer);
         sidebar.classList.remove("open");
-        main.classList.remove("shift");
         menuButton.setAttribute("aria-expanded", "false");
     }
 
