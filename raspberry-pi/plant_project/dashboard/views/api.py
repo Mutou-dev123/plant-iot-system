@@ -9,6 +9,7 @@
 # ・JSONレスポンスの返却
 # ・HTTPステータスコードの設定
 
+from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.utils import timezone
@@ -141,6 +142,7 @@ def report_applied_config(request):
 # ==========================================
 # センサーログを取得し、
 # グラフ表示用のJSONデータを返却する
+@login_required
 def chart_data(request):
 
     logs = list(
