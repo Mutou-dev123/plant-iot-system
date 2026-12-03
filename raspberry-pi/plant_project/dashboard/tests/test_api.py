@@ -7,6 +7,7 @@
 from datetime import datetime, timedelta, timezone as datetime_timezone
 from zoneinfo import ZoneInfo
 
+from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -154,6 +155,11 @@ class SensorReceiveAPITests(TestCase):
 
 class ChartDataAPITests(TestCase):
 
+    def setUp(self):
+        # グラフデータ取得APIはログイン必須のため、テスト用ユーザでログインしておく。
+        user = get_user_model().objects.create_user("owner")
+        self.client.force_login(user)
+
     # 直近20件を計測日時の昇順で返し、温度・湿度の欠損は null のまま返す。
     def test_returns_latest_twenty_in_measurement_order_with_nulls(self):
         device = Device.objects.create(device_name="chart-api-device")
@@ -184,3 +190,11 @@ class ChartDataAPITests(TestCase):
                 "moisture": list(range(62, 82)),
             },
         )
+
+        # 未ログインの場合は、ログイン画面へリダイレクトする。
+        def test_redirects_to_login_when_not_authenticated(self):
+            self.client.logout()
+            response = self.client.get(reverse("api_chart_data"))
+
+            self.assertEqual(response.status_code, 302)
+            self.assertIn(reverse("login"), response.url)
