@@ -40,6 +40,8 @@ void collectAndSendSensorData()
         return;
     }
 
+    updateTimeSync();
+
     const DeviceConfig& config = getCurrentDeviceConfig();
 
     SensorData data;
