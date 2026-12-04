@@ -266,7 +266,7 @@ ESP32を開発用PCにUSB接続し、PlatformIOからビルドと書き込み（
 
 ### 6.4 バックアップ
 
-`backup-data` コマンドで、データベース `sensor_data.db` と Django の運用設定 `django.env` を同じフォルダに保存する。データベースは SQLite のバックアップ機能でコピーするため、サービスを停止する必要はない。コピー先のデータベースは、整合性チェックに通ったものだけを保存する。
+`backup_data` コマンドで、データベース `sensor_data.db` と Django の運用設定 `django.env` を同じフォルダに保存する。データベースは SQLite のバックアップ機能でコピーするため、サービスを停止する必要はない。コピー先のデータベースは、整合性チェックに通ったものだけを保存する。
 
 #### 実行の準備
 
@@ -315,7 +315,27 @@ OBSERLEAF_BACKUP_USB_UUID=<対象USBのUUID>
 obserleaf_backup --to /media/pi/USB
 ```
 
-実行後は、表示された保存先に `sensor_data.db` と `django.env` があることを確認する。USB は処理が終わってからアンマウントし、取り外して補完する。`django.env` には秘密鍵が含まれるため、バックアップフォルダはリポジトリに含めない。
+実行後は、表示された保存先に `sensor_data.db` と `django.env` があることを確認する。USB は処理が終わってからアンマウントし、取り外して保管する。`django.env` には秘密鍵が含まれるため、バックアップフォルダはリポジトリに含めない。
+
+#### USBメモリを取り外す
+
+バックアップの完了後、表示された保存先に `sensor_data.db` と `django.env` があることを確認する。次の例では、`/media/pi/USB` を実際のマウント先に置き換える。
+
+```bash
+sudo umount /media/pi/USB
+```
+
+アンマウントが正常に終了してから、USBメモリを取り外して保管する。使用中と表示された場合は、USB内のファイルやディレクトリを開いているアプリやターミナルを閉じてから再実行する。
+
+#### バックアップから復元する
+
+最初に検証環境で復元を行う。`sensor_data.db` と `django.env` は、同じバックアップ世代のファイルを使う。
+
+1. 復元先の `obserleaf.service` を停止する。集計など、同じデータベースに書き込む処理が稼働している場合は、それらも停止する。
+2. 復元先にある `sensor_data.db` と `/etc/obserleaf/django.env` を退避する。`sensor_data.db-wal`、`sensor_data.db-shm`、`sensor_data.db-journal` が残っている場合は、既存のデータベースと一緒に退避する。
+3. バックアップの `sensor_data.db` を `manage.py` と同じディレクトリにコピーし、サービスの実行ユーザが読み書きできるようにする。バックアップの `django.env` は `/etc/obserleaf/django.env` に配置し、所有者を `root:root`、権限を `0600` にする。
+4. 検証環境の接続先に合わせて `DJANGO_ALLOWED_HOSTS` を確認する。3.3節の `obserleaf_manage check` を実行し、エラーがなければサービスを起動する。
+5. 管理画面でセンサーログの件数とデバイス設定を確認する。起動やデータの確認に失敗した場合は、サービスを停止し、手順2で退避したファイルに戻す。
 
 ESP32の `config.h` は、環境を再構築できるよう別途控えを保管しておく。
 
