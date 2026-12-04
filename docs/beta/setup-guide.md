@@ -4,6 +4,17 @@
 
 ここでは、ObserLeaf（β版）の環境構築手順と、日常的な運用操作についてまとめている。
 
+<!-- omit from toc -->
+## 目次
+
+- [1. 概要](#1-概要)
+- [2. 必要なもの](#2-必要なもの)
+- [3. サーバー側セットアップ（Raspberry Pi 5）](#3-サーバー側セットアップraspberry-pi-5)
+- [4. ESP32側セットアップ](#4-esp32側セットアップ)
+- [5. 疎通確認](#5-疎通確認)
+- [6. 運用](#6-運用)
+- [7. 関連ドキュメント](#7-関連ドキュメント)
+
 
 ## 1. 概要
 
@@ -255,7 +266,56 @@ ESP32を開発用PCにUSB接続し、PlatformIOからビルドと書き込み（
 
 ### 6.4 バックアップ
 
-計測データは、データベースファイル `sensor_data.db`（プロジェクトフォルダ直下）に保存されている。定期的にこのファイルを別の場所へコピーすることで、バックアップとなる。コピーは、サービス停止中に行うことが望ましい。
+`backup-data` コマンドで、データベース `sensor_data.db` と Django の運用設定 `django.env` を同じフォルダに保存する。データベースは SQLite のバックアップ機能でコピーするため、サービスを停止する必要はない。コピー先のデータベースは、整合性チェックに通ったものだけを保存する。
+
+#### 実行の準備
+
+`Obserleaf` を実行する一般ユーザで仮想環境を有効にし、`manage.py` があるディレクトリに移動する。次の関数をターミナルに入力する。`EnvironmentFile=` は Django の起動設定を読み込み、`LoadCredential=` はバックアップ対象の設定ファイルを実行時に渡す。元の `/etc/obserleaf/django.env` の権限は `0600` のままでよい。
+
+```bash
+obserleaf_backup() {
+    sudo systemd-run --wait --pty --collect \
+        --uid="$(id -un)" \
+        --working-directory="$PWD" \
+        --property=EnvironmentFile=/etc/obserleaf/django.env \
+        --property=LoadCredential=django.env:/etc/obserleaf/django.env \
+        "$(command -v python)" manage.py backup_data "$@"
+}
+```
+
+#### プロジェクト内に保存する
+
+```bash
+obserleaf_backup
+```
+
+保存先を省略すると、`manage.py` と同じ階層の `backups/` に保存する。既定では保存先ごとに10世代を残す。保持する世代数を変更する場合は、`--keep` に1以上の整数を指定する。
+
+```bash
+obserleaf_backup --keep 3
+```
+
+#### USBメモリに保存する
+
+USBメモリを接続してマウントし、次のコマンドで対象の UUID とマウント先を確認する。
+
+```bash
+lsblk -o NAME,TRAN,FSTYPE,UUID,MOUNTPOINTS
+```
+
+`sudoedit /etc/obserleaf/django.env` で次の設定を追加する。`<対象USBのUUID>` は、確認した UUID に置き換える。
+
+```dotenv
+OBSERLEAF_BACKUP_USB_UUID=<対象USBのUUID>
+```
+
+`--to` に実際のマウント先を指定する。マウント先と UUID が一致しない場合は、保存せずにエラーで終了する。USB は、`obserleaf` の実行ユーザが書き込めて、作成するバックアップフォルダへのアクセスをそのユーザだけに制限できる状態でマウントする。
+
+```bash
+obserleaf_backup --to /media/pi/USB
+```
+
+実行後は、表示された保存先に `sensor_data.db` と `django.env` があることを確認する。USB は処理が終わってからアンマウントし、取り外して補完する。`django.env` には秘密鍵が含まれるため、バックアップフォルダはリポジトリに含めない。
 
 ESP32の `config.h` は、環境を再構築できるよう別途控えを保管しておく。
 
