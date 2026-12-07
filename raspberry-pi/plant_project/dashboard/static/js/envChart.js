@@ -20,7 +20,6 @@
     let countdownTimer = null;
     let secondsUntilRefresh = 0;
     let touchStartX = null;
-    let wheelLocked = false;
 
     function updateNavigation() {
         deviceTabs.forEach((tab, index) => {
@@ -252,27 +251,6 @@
 
         touchStartX = null;
     }, { passive: true });
-
-    // 横ホイールだけを切り替えに使う。縦ホイールはページスクロールに残す
-    carousel?.addEventListener("wheel", (event) => {
-        if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) {
-            return;
-        }
-
-        event.preventDefault();
-
-        // 1回のホイール操作で複数枚進むのを抑える
-        if (wheelLocked) {
-            return;
-        }
-
-        wheelLocked = true;
-        activateCard(activeIndex + (event.deltaX > 0 ? 1 : -1));
-
-        setTimeout(() => {
-            wheelLocked = false;
-        }, 250);
-    }, { passive: false });
 
     // 左右キーでも切り替える。フォーム入力中はキー操作を奪わない
     document.addEventListener("keydown", (event) => {
