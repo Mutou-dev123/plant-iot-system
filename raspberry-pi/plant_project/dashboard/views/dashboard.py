@@ -4,9 +4,8 @@
 
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import render
-from django.utils import timezone
 
-from dashboard.models import SensorLog
+from dashboard.models import SensorLog, Device
 
 
 # ==========================================
@@ -74,163 +73,98 @@ def check_environment(label, value, minimum, maximum, unit):
 
 
 # ==========================================
-# ダッシュボード
+# 直近20件グラフ
 # ==========================================
 @login_required
 def index(request):
+    # デバイスごとに、画面へ渡すカード情報を作る
+    cards = []
 
-    latest_log = (
-        SensorLog.objects
-        .select_related("device__plant__plant_master")
-        .first()
-    )
+    devices = Device.objects.order_by("device_name", "pk")
 
-    history_logs = list(
-        SensorLog.objects.all()[:20]
-    )
-    history_logs.reverse()
+    for device in devices:
+        # このデバイスの最新ログを1件取得する
+        latest_log = (
+            SensorLog.objects
+            .filter(device=device)
+            .select_related("plant__plant_master")
+            .first()
+        )
 
-    if latest_log:
-        interval_seconds = latest_log.device.interval_seconds
-    else:
-        interval_seconds = 300
+        # ログが記録された時点の植物情報を使う
+        plant_master = None
+        if latest_log and latest_log.plant:
+            plant_master = latest_log.plant.plant_master
 
-    # ==========================
-    # グラフ用データ
-    # ==========================
+        environment_statuses = []
+        alerts = []
 
-    time_labels = [
-        timezone.localtime(log.measured_at).strftime("%H:%M:%S")
-        for log in history_logs
-    ]
+        # ログがある場合だけ、温度・湿度・土壌水分を判定する
+        if latest_log:
+            if plant_master:
+                thresholds = {
+                    "temperature": (
+                        plant_master.optimal_temperature_min,
+                        plant_master.optimal_temperature_max,
+                    ),
+                    "humidity": (
+                        plant_master.optimal_humidity_min,
+                        plant_master.optimal_humidity_max,
+                    ),
+                    "moisture": (
+                        plant_master.optimal_moisture_min,
+                        plant_master.optimal_moisture_max,
+                    ),
+                }
+            else:
+                # 植物マスタがなければ、しきい値なしとして扱う
+                thresholds = {
+                    "temperature": (None, None),
+                    "humidity": (None, None),
+                    "moisture": (None, None),
+                }
 
-    temp_data = []
-    last_temp = None
+            sensor_values = [
+                ("温度", latest_log.temperature, *thresholds["temperature"], "℃"),
+                ("湿度", latest_log.humidity, *thresholds["humidity"], "%"),
+                ("土壌水分", latest_log.moisture, *thresholds["moisture"], "%"),
+            ]
 
-    for log in history_logs:
-
-        if log.temperature is not None:
-            last_temp = log.temperature
-
-        temp_data.append(last_temp)
-
-    humidity_data = []
-    last_humidity = None
-
-    for log in history_logs:
-
-        if log.humidity is not None:
-            last_humidity = log.humidity
-
-        humidity_data.append(last_humidity)
-
-    moisture_data = [
-        log.moisture
-        for log in history_logs
-    ]
-
-    # ==========================
-    # 環境判定・アラート
-    # ==========================
-
-    environment_statuses = []
-    alerts = []
-    plant_master = None
-
-    # 植物マスタの取得
-    if latest_log:
-        plant = latest_log.plant
-
-        if plant:
-            plant_master = plant.plant_master
-
-    # 植物マスタがない場合も判定カードを作成する
-    if latest_log:
-
-        # マスタがない場合はしきい値を None にする
-        if plant_master:
-            temperature_min = plant_master.optimal_temperature_min
-            temperature_max = plant_master.optimal_temperature_max
-
-            humidity_min = plant_master.optimal_humidity_min
-            humidity_max = plant_master.optimal_humidity_max
-
-            moisture_min = plant_master.optimal_moisture_min
-            moisture_max = plant_master.optimal_moisture_max
-
-        else:
-            temperature_min = temperature_max = None
-            humidity_min = humidity_max = None
-            moisture_min = moisture_max = None
-
-        sensor_settings = [
-            (
-                "温度",
-                latest_log.temperature,
-                temperature_min,
-                temperature_max,
-                "℃",
-            ),
-            (
-                "湿度",
-                latest_log.humidity,
-                humidity_min,
-                humidity_max,
-                "%",
-            ),
-            (
-                "土壌水分",
-                latest_log.moisture,
-                moisture_min,
-                moisture_max,
-                "%",
-            ),
-        ]
-
-        for label, value, minimum, maximum, unit in sensor_settings:
-
-            status = check_environment(
-                label=label,
-                value=value,
-                minimum=minimum,
-                maximum=maximum,
-                unit=unit,
-            )
-
-            # マスタがない場合は、値を表示するが判定対象外にする
-            if not plant_master and value is not None:
-                status["status"] = "unconfigured"
-                status["message"] = (
-                    "植物マスタ未設定のため判定対象外です。"
+            for label, value, minimum, maximum, unit in sensor_values:
+                status = check_environment(
+                    label=label,
+                    value=value,
+                    minimum=minimum,
+                    maximum=maximum,
+                    unit=unit,
                 )
 
-            environment_statuses.append(status)
+                # 植物マスタがないときは、測定値があっても警告判定しない
+                if plant_master is None and value is not None:
+                    status["status"] = "unconfigured"
+                    status["message"] = (
+                        "植物マスタ未設定のため判定対象外です。"
+                    )
 
-            if status["status"] == "warning":
-                alerts.append(status)
+                environment_statuses.append(status)
 
-    # ==========================
-    # テンプレートへ渡すデータ
-    # ==========================
+                if status["status"] == "warning":
+                    alerts.append(status)
 
-    context = {
-        "latest": latest_log,
-        "history": history_logs,
-        "interval": interval_seconds,
-
-        "time_labels": time_labels,
-        "temp_data": temp_data,
-        "humidity_data": humidity_data,
-        "moisture_data": moisture_data,
-
-        "plant_master": plant_master,
-        "environment_statuses": environment_statuses,
-        "alerts": alerts,
-        "has_alerts": bool(alerts),
-    }
+        # テンプレートがデバイス1台分の情報をまとめて扱えるようにする
+        cards.append({
+            "device": device,
+            "latest": latest_log,
+            "plant_master": plant_master,
+            "environment_statuses": environment_statuses,
+            "alerts": alerts,
+            "has_alerts": bool(alerts),
+        })
 
     return render(
         request,
         "dashboard/dashboard.html",
-        context
+        {
+            "cards": cards,
+        },
     )

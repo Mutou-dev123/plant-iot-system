@@ -145,8 +145,22 @@ def report_applied_config(request):
 @login_required
 def chart_data(request):
 
+    device_id = request.GET.get("device_id")
+    if not device_id or not device_id.isdecimal():
+        return JsonResponse(
+            {"error": "A valid device_id query parameter is required."},
+            status=400,
+        )
+
+    if not Device.objects.filter(pk=device_id).exists():
+        return JsonResponse(
+            {"error": "Device not found."},
+            status=404,
+        )
+
     logs = list(
-        SensorLog.objects.all()[:20]
+        SensorLog.objects
+        .filter(device_id=device_id)[:20]
     )
     logs.reverse()
 

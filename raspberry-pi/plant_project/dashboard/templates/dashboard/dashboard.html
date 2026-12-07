@@ -14,144 +14,189 @@
 {% block content %}
 
 <h1>
-    <i data-lucide="layout-dashboard" aria-hidden="true"></i>
+    <i data-lucide="layout-dashboard" aria-hidden="false"></i>
     ダッシュボード
 </h1>
 
-<p>
-    更新間隔：{{ interval }}秒
-</p>
+{% if cards %}
 
-<!-- ==========================
-    環境アラート
-========================== -->
+    <!-- デバイス名を押すと、そのデバイスのカードへ直接切り替える -->
+    <nav class="device-switcher" aria-label="表示するデバイス">
+        {% for card in cards %}
+            <button
+                type="button"
+                class="device-tab{% if forloop.first %} is-active{% endif %}"
+                data-device-index="{{ forloop.counter0 }}"
+                aria-pressed="{% if forloop.first %}true{% else %}false{% endif %}"
+            >
+                {{ card.device.device_name }}
+            </button>
+        {% endfor %}
+    </nav>
 
-<section
-    class="alert-container"
-    aria-labelledby="alert-title"
-    aria-live="polite"
->
-    <h2 id="alert-title" class="alert-title">
-        環境アラート
-    </h2>
+    <!-- カードを左右に切り替える領域 -->
+    <div class="device-carousel" id="device-carousel">
+        {% for card in cards %}
+            <article
+                class="device-card{% if forloop.first %} is-active{% endif %}"
+                data-device-id="{{ card.device.pk }}"
+                data-device-index="{{ forloop.counter0 }}"
+                data-interval-seconds="{{ card.device.interval_seconds }}"
+                {% if not forloop.first %}hidden{% endif %}
+            >
+                <header class="device-card-header">
+                    <h2>{{ card.device.device_name }}</h2>
+                    <p>
+                        更新間隔：{{ card.device.interval_seconds }}秒
+                        <span class="update-countdown" aria-live="polite"></span>
+                    </p>
+                </header>
 
-    {% if not latest %}
-        <div class="alert-message alert-info">
-            <strong>データ未取得</strong>
-            <p>センサーデータがまだ登録されていません。</p>
-        </div>
+                <!-- このデバイスのアラート -->
+                <section
+                    class="alert-container"
+                    aria-label="{{ card.device.device_name }}の環境アラート"
+                    aria-live="polite"
+                >
+                    <h2 class="alert-title">環境アラート</h2>
 
-    {% elif not plant_master %}
-        <div class="alert-message alert-info">
-            <strong>植物情報未設定</strong>
-            <p>
-                計測データに対応する植物マスタが登録されていないため、
-                環境アラートを判定できません。
-            </p>
-        </div>
+                    <!-- センサーデータがない場合 -->
+                    {% if not card.latest %}
+                        <div class="alert-message alert-info">
+                            <strong>データ未取得</strong>
+                            <p>このデバイスのセンサーデータはまだ登録されていません。</p>
+                        </div>
 
-    {% elif has_alerts %}
-        <div class="alert-message alert-warning">
-            <strong>環境に注意が必要です</strong>
+                    <!-- 植物マスタが紐づいていない場合 -->
+                    {% elif not card.plant_master %}
+                        <div class="alert-message alert-info">
+                            <strong>植物情報未設定</strong>
+                            <p>
+                                計測データに対応する植物マスタはまだ登録されていないため、
+                                環境アラートを判定できません。
+                            </p>
+                        </div>
 
-            <ul class="alert-list">
-                {% for alert in alerts %}
-                    <li>{{ alert.message }}</li>
-                {% endfor %}
-            </ul>
-        </div>
+                    <!-- 環境に異常がある場合 -->
+                    {% elif card.has_alerts %}
+                        <div class="alert-message alert-warning">
+                            <strong>環境に注意が必要です</strong>
+                            <ul class="alert-list">
+                                {% for alert in card.alerts %}
+                                    <li>{{ alert.message }}</li>
+                                {% endfor %}
+                            </ul>
+                        </div>
 
-    {% else %}
-        <div class="alert-message alert-success">
-            <strong>設定済みの環境項目に警告はありません</strong>
-            <p>
-                ただし、未計測やしきい値未設定の項目は
-                正常であることを確認できていません。
-            </p>
-        </div>
-    {% endif %}
+                    <!-- しきい値登録済みかつ異常がない場合 -->
+                    {% else %}
+                        <div class="alert-message alert-success">
+                            <strong>設定済みの環境項目に警告はありません</strong>
+                            <p>
+                                ただし、未計測やしきい値未設定の項目は
+                                正常であることを確認できていません。
+                            </p>
+                        </div>
+                    {% endif %}
 
-    {% if environment_statuses %}
-        <div class="environment-status-list">
-            {% for item in environment_statuses %}
-                <div class="environment-status status-{{ item.status }}">
-                    <div class="environment-status-heading">
+                    <!-- このデバイスの環境状態 -->
+                    {% if card.environment_statuses %}
+                        <div class="environment-status-list">
+                            {% for item in card.environment_statuses %}
+                                <div class="environment-status status-{{ item.status }}">
+                                    <div class="environment-status-heading">
+                                        <strong class="environment-label">
+                                            {% if forloop.counter == 1 %}
+                                                <i data-lucide="thermometer" aria-hidden="true"></i>
+                                            {% elif forloop.counter == 2 %}
+                                                <i data-lucide="droplets" aria-hidden="true"></i>
+                                            {% else %}
+                                                <i data-lucide="sprout" aria-hidden="true"></i>
+                                            {% endif %}
+                                            {{ item.label }}
+                                        </strong>
 
-                        <strong class="environment-label">
-                            {% if forloop.counter == 1 %}
-                                <i data-lucide="thermometer" aria-hidden="true"></i>
-                            {% elif forloop.counter == 2 %}
-                                <i data-lucide="droplets" aria-hidden="true"></i>
-                            {% else %}
-                                <i data-lucide="sprout" aria-hidden="true"></i>
-                            {% endif %}
+                                        {% if item.status == "warning" %}
+                                            <span class="status-label">要注意</span>
+                                        {% elif item.status == "normal" %}
+                                            <span class="status-label">正常</span>
+                                        {% elif item.status == "unmeasured" %}
+                                            <span class="status-label">未計測</span>
+                                        {% else %}
+                                            <span class="status-label">判定対象外</span>
+                                        {% endif %}
+                                    </div>
 
-                            {{ item.label }}
-                        </strong>
+                                    <p class="environment-value">
+                                        {{ item.value_display }}
+                                    </p>
+                                    <p class="environment-description">
+                                        {{ item.message }}
+                                    </p>
+                                </div>
+                            {% endfor %}
+                        </div>
+                    {% endif %}
+                </section>
 
-                        {% if item.status == "warning" %}
-                            <span class="status-label">要注意</span>
-                        {% elif item.status == "normal" %}
-                            <span class="status-label">正常</span>
-                        {% elif item.status == "unmeasured" %}
-                            <span class="status-label">未計測</span>
-                        {% else %}
-                            <span class="status-label">判定対象外</span>
-                        {% endif %}
+                <!-- グラフのデータはJavaScriptがdevice-idを使ってAPIから取得する -->
+                <section class="chart-container" aria-label="{{ card.device.device_name }}の環境データ">
+                    <h2 class="chart-title">環境データ</h2>
+
+                    <div class="chart-wrapper">
+                        <canvas class="env-chart"></canvas>
                     </div>
 
-                    <p class="environment-value">
-                        {{ item.value_display }}
-                    </p>
+                    <!-- 凡例の表示 -->
+                    <div class="chart-legend" aria-label="グラフの凡例">
+                        <div class="chart-legend-item chart-legend-temperature">
+                            <i data-lucide="thermometer" aria-hidden="true"></i>
+                            <span>温度</span>
+                        </div>
 
-                    <p class="environment-description">
-                        {{ item.message }}
-                    </p>
-                </div>
-            {% endfor %}
+                        <div class="chart-legend-item chart-legend-humidity">
+                            <i data-lucide="droplets" aria-hidden="true"></i>
+                            <span>湿度</span>
+                        </div>
+
+                        <div class="chart-legend-item chart-legend-moisture">
+                            <i data-lucide="sprout" aria-hidden="true"></i>
+                            <span>土壌水分</span>
+                        </div>
+                    </div>
+                </section>
+            </article>
+        {% endfor %}
+    </div>
+
+    <!-- デバイスが複数ある場合だけ、前後ボタンを表示する -->
+    {% if cards|length > 1 %}
+        <div class="device-arrows" role="group" aria-label="デバイス切り替え">
+            <button
+                type="button"
+                id="device-prev"
+                aria-label="前のデバイス"
+                disabled
+            >
+                ◀
+            </button>
+
+            <button
+                type="button"
+                id="device-next"
+                aria-label="次のデバイス"
+            >
+                ▶
+            </button>
         </div>
     {% endif %}
-</section>
 
-<!-- ==========================
-    環境データグラフ
-==========================-->
-
-<div class="chart-container">
-
-    <h2 class="chart-title">
-        環境データ
-    </h2>
-    
-    <div class="chart-wrapper">
-
-        <canvas id="envChart"></canvas>
-
+{% else %}
+    <div class="alert-message alert-info">
+        <strong>デバイス未登録</strong>
+        <p>デバイスを登録すると環境情報が表示されます。</p>
     </div>
-    
-    <div class="chart-legend" aria-label="グラフの凡例">
-        <div class="chart-legend-item chart-legend-temperature">
-            <i data-lucide="thermometer" aria-hidden="true"></i>
-            <span>温度</span>
-        </div>
-
-        <div class="chart-legend-item chart-legend-humidity">
-            <i data-lucide="droplets" aria-hidden="true"></i>
-            <span>湿度</span>
-        </div>
-
-        <div class="chart-legend-item chart-legend-moisture">
-            <i data-lucide="sprout" aria-hidden="true"></i>
-            <span>土壌水分</span>
-        </div>
-    </div>
-    
-</div>
-
-{{ time_labels|json_script:"time-labels" }}
-{{ temp_data|json_script:"temp-data" }}
-{{ humidity_data|json_script:"humidity-data" }}
-{{ moisture_data|json_script:"moisture-data" }}
+{% endif %}
 
 {% endblock %}
 
@@ -160,23 +205,7 @@
 <!-- Chart.js -->
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
-<script>
 
-const timeLabels =
-    JSON.parse(document.getElementById("time-labels").textContent);
-
-const tempData =
-    JSON.parse(document.getElementById("temp-data").textContent);
-
-const humidityData =
-    JSON.parse(document.getElementById("humidity-data").textContent);
-
-const moistureData =
-    JSON.parse(document.getElementById("moisture-data").textContent);
-
-const UPDATE_INTERVAL = Number("{{ interval|escapejs }}") * 1000;
-
-</script>
 
 <script src="{% static 'js/envChart.js' %}"></script>
 
