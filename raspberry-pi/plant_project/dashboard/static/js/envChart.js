@@ -9,6 +9,7 @@
     }
 
     const deviceTabs = [...document.querySelectorAll(".device-tab")];
+    const deviceSwitcher = document.getElementById("device-switcher");
     const carousel = document.getElementById("device-carousel");
     const previousButton = document.getElementById("device-prev");
     const nextButton = document.getElementById("device-next");
@@ -20,6 +21,22 @@
     let countdownTimer = null;
     let secondsUntilRefresh = 0;
     let touchStartX = null;
+    let isDraggingTabs = false;
+    let dragStartTab = null;
+    let draggedAcrossTabs = false;
+    let suppressNextTabClick = false;
+
+    // ゴーストカードに現在の前後のデバイス名を渡す
+    function updateAdjacentDeviceNames(index) {
+        if (!carousel) {
+            return;
+        }
+
+        carousel.dataset.previousName =
+            cards[index - 1]?.dataset.deviceName || "";
+        carousel.dataset.nextName =
+            cards[index + 1]?.dataset.deviceName || "";
+    }
 
     function updateNavigation() {
         deviceTabs.forEach((tab, index) => {
@@ -208,6 +225,7 @@
         }
 
         activeIndex = index;
+        updateAdjacentDeviceNames(index);
 
         cards.forEach((card, cardIndex) => {
             card.hidden = cardIndex !== activeIndex;
@@ -221,8 +239,66 @@
         startCountdown();
     }
 
+    deviceSwitcher?.addEventListener("pointerdown", (event) => {
+        if (event.pointerType !== "mouse" || event.button !== 0) {
+            return;
+        }
+
+        const tab = event.target.closest(".device-tab");
+        if (!tab) {
+            return;
+        }
+
+        isDraggingTabs = true;
+        dragStartTab = tab;
+        draggedAcrossTabs = false;
+    });
+
     deviceTabs.forEach((tab, index) => {
-        tab.addEventListener("click", () => activateCard(index));
+        tab.addEventListener("pointerenter", () => {
+            if (!isDraggingTabs || index === activeIndex) {
+                return;
+            }
+
+            draggedAcrossTabs = true;
+            activateCard(index);
+        });
+
+        tab.addEventListener("click", (event) => {
+            if (suppressNextTabClick) {
+                event.preventDefault();
+                suppressNextTabClick = false;
+                return;
+            }
+
+            activateCard(index);
+        });
+    });
+
+    document.addEventListener("pointerup", (event) => {
+        if (!isDraggingTabs) {
+            return;
+        }
+
+        const releasedTab = event.target.closest?.(".device-tab");
+        suppressNextTabClick =
+            draggedAcrossTabs && releasedTab === dragStartTab;
+
+        isDraggingTabs = false;
+        dragStartTab = null;
+        draggedAcrossTabs = false;
+
+        // ドラッグ終了後に発生するクリックだけを抑制し、次のクリックに影響させない
+        setTimeout(() => {
+            suppressNextTabClick = false;
+        }, 0);
+    });
+
+    document.addEventListener("pointercancel", () => {
+        isDraggingTabs = false;
+        dragStartTab = null;
+        draggedAcrossTabs = false;
+        suppressNextTabClick = false;
     });
 
     previousButton?.addEventListener("click", () => {
