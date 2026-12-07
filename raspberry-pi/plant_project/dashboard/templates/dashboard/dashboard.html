@@ -39,12 +39,17 @@
     </nav>
 
     <!-- カードを左右に切り替える領域 -->
-    <div class="device-carousel" id="device-carousel">
+    <div
+        class="device-carousel"
+        id="device-carousel"
+        data-previous-name=""
+        data-next-name=""
+    >
         {% for card in cards %}
             <article
                 class="device-card{% if forloop.first %} is-active{% endif %}"
                 data-device-id="{{ card.device.pk }}"
-                data-device_name="{{ card.device.device_name }}"
+                data-device-name="{{ card.device.device_name }}"
                 data-device-index="{{ forloop.counter0 }}"
                 data-interval-seconds="{{ card.device.interval_seconds }}"
                 {% if not forloop.first %}hidden{% endif %}
@@ -175,13 +180,13 @@
                 </div>
             </article>
         {% endfor %}
-    </div>
 
-    <!-- デバイスが複数ある場合だけ、前後ボタンを表示する -->
-    {% if cards|length > 1 %}
+        <!-- デバイスが複数ある場合だけ、前後ボタンを表示する -->
+        {% if cards|length > 1 %}
         <div class="device-arrows" role="group" aria-label="デバイス切り替え">
             <button
                 type="button"
+                class="device-arrows__button"
                 id="device-prev"
                 aria-label="前のデバイス"
                 disabled
@@ -197,7 +202,8 @@
                 ▶
             </button>
         </div>
-    {% endif %}
+        {% endif %}
+    </div>
 
 {% else %}
     <div class="alert-message alert-info">
