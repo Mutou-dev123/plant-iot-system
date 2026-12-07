@@ -112,8 +112,8 @@ def index(request):
                         plant_master.optimal_humidity_max,
                     ),
                     "moisture": (
-                        plant_master.optimal_humidity_min,
-                        plant_master.optimal_humidity_max,
+                        plant_master.optimal_moisture_min,
+                        plant_master.optimal_moisture_max,
                     ),
                 }
             else:

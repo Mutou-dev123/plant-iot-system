@@ -48,7 +48,7 @@
                     <h2>{{ card.device.device_name }}</h2>
                     <p>
                         更新間隔：{{ card.device.interval_seconds }}秒
-                        <span class="update_countdown" aria-live="polite"></span>
+                        <span class="update-countdown" aria-live="polite"></span>
                     </p>
                 </header>
 
@@ -103,8 +103,8 @@
                     {% if card.environment_statuses %}
                         <div class="environment-status-list">
                             {% for item in card.environment_statuses %}
-                                <div class="environment_status status-{{ item.status }}">
-                                    <div class="environment-status-hedding">
+                                <div class="environment-status status-{{ item.status }}">
+                                    <div class="environment-status-heading">
                                         <strong class="environment-label">
                                             {% if forloop.counter == 1 %}
                                                 <i data-lucide="thermometer" aria-hidden="true"></i>
@@ -171,14 +171,14 @@
 
     <!-- デバイスが複数ある場合だけ、前後ボタンを表示する -->
     {% if cards|length > 1 %}
-        <div class="device-arrows" aria-hidden="デバイス切り替え">
+        <div class="device-arrows" role="group" aria-label="デバイス切り替え">
             <button
                 type="button"
                 id="device-prev"
                 aria-label="前のデバイス"
                 disabled
             >
-        
+                ◀
             </button>
 
             <button
@@ -186,7 +186,7 @@
                 id="device-next"
                 aria-label="次のデバイス"
             >
-        
+                ▶
             </button>
         </div>
     {% endif %}
