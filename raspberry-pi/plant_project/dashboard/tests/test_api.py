@@ -194,16 +194,16 @@ class ChartDataAPITests(TestCase):
             },
         )
 
-        # 未ログインの時はグラフAPIからログイン画面へリダイレクトする
-        def test_redirects_to_login_when_not_authenticated(self):
-            self.client.logout()
-            response = self.client.get(
-                reverse("api_chart_data"),
-                {"device_id": 1},
-            )
+    # 未ログインの時はグラフAPIからログイン画面へリダイレクトする
+    def test_redirects_to_login_when_not_authenticated(self):
+        self.client.logout()
+        response = self.client.get(
+            reverse("api_chart_data"),
+            {"device_id": 1},
+        )
 
-            self.assertEqual(response.status_code, 302)
-            self.assertIn(reverse("login"), response.url)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("login"), response.url)
 
 
 # 環境情報APIの認証と応答内容を確認する
@@ -233,7 +233,7 @@ class DeviceEnvironmentAPITests(TestCase):
                 "alert": {
                     "type": "info",
                     "title": "データ未取得",
-                    "description": "このデバイスのセンサーデータはまだありません",
+                    "description": "このデバイスのセンサーデータはまだありません。",
                 },
             },
         )
