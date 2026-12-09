@@ -9,6 +9,7 @@
     }
 
     const deviceTabs = [...document.querySelectorAll(".device-tab")];
+    const deviceSwitcher = document.getElementById("device-switcher");
     const carousel = document.getElementById("device-carousel");
     const previousButton = document.getElementById("device-prev");
     const nextButton = document.getElementById("device-next");
@@ -20,7 +21,24 @@
     let countdownTimer = null;
     let secondsUntilRefresh = 0;
     let touchStartX = null;
+    let isDraggingTabs = false;
+    let dragStartTab = null;
+    let draggedAcrossTabs = false;
+    let suppressNextTabClick = false;
 
+    // ゴーストカードに現在の前後のデバイス名を渡す
+    function updateAdjacentDeviceNames(index) {
+        if (!carousel) {
+            return;
+        }
+
+        carousel.dataset.previousName =
+            cards[index - 1]?.dataset.deviceName || "";
+        carousel.dataset.nextName =
+            cards[index + 1]?.dataset.deviceName || "";
+    }
+
+    // 選択中のタブを切り替える
     function updateNavigation() {
         deviceTabs.forEach((tab, index) => {
             const isActive = index === activeIndex;
@@ -38,6 +56,7 @@
         }
     }
 
+    // 指定したカードの秒数を初回表示する
     function showCountdown(card) {
         const countdown = card.querySelector(".update-countdown");
 
@@ -46,6 +65,7 @@
         }
     }
 
+    // 折れ線グラフを作成する
     function createChart(canvas, data) {
         return new Chart(canvas.getContext("2d"), {
             type: "line",
@@ -128,6 +148,8 @@
         });
     }
 
+    // 指定デバイスのグラフデータをAPIから取得する。
+    // 対象カードが表示中なら、グラフを新規作成または更新する。
     async function refreshChart(index) {
         const card = cards[index];
         const deviceId = card.dataset.deviceId;
@@ -166,6 +188,7 @@
         chart.update();
     }
 
+    // カウントダウンを開始する。時間が来ると、そのデバイスのグラフを更新する
     function startCountdown() {
         const card = cards[activeIndex];
         const intervalSeconds = Math.max(
@@ -182,12 +205,16 @@
             secondsUntilRefresh -= 1;
 
             if (secondsUntilRefresh <= 0) {
-                // 次の更新が終わってから、そのデバイスの間隔を再設定する
-                try {
-                    await refreshChart(activeIndex);
-                } catch (error) {
-                    console.error(error);
-                }
+                // グラフと環境情報を更新してから次のカウントダウンを始める
+                const index = activeIndex;
+                const results = await Promise.allSettled([
+                    refreshChart(index),
+                    refreshEnvironment(index),
+                ]);
+
+                results
+                    .filter((result) => result.status === "rejected")
+                    .filter((result) => console.error(result.reason));
 
                 // 更新中にカードが切り替わっていたら、切り替え先のタイマーを変えない
                 if (Number(card.dataset.deviceIndex) !== activeIndex) {
@@ -201,6 +228,7 @@
         }, 1000);
     }
 
+    // 指定カードの表示、隣接デバイス名・ナビゲーション状態・グラフ・カウントダウンを更新する
     function activateCard(index) {
         // 端を越えて切り替えない
         if (index < 0 || index >= cards.length) {
@@ -208,6 +236,7 @@
         }
 
         activeIndex = index;
+        updateAdjacentDeviceNames(index);
 
         cards.forEach((card, cardIndex) => {
             card.hidden = cardIndex !== activeIndex;
@@ -216,13 +245,213 @@
 
         updateNavigation();
 
-        // 切り替え直後にグラフを取得し、そのデバイスの間隔でカウントダウンを開始
+        // 切り替え直後にグラフとデバイス環境を取得し、そのデバイスの間隔でカウントダウンを開始
         refreshChart(activeIndex).catch(console.error);
+        refreshEnvironment(activeIndex).catch(console.error);
         startCountdown();
     }
 
+    // APIの文字列をHTMLとして解釈せず、表示用の要素を作る
+    function createTextElement(tagName, className, text) {
+        const element = document.createElement(tagName);
+        element.className = className;
+        element.textContent = text;
+        return element;
+    }
+
+    // APIの環境情報でアラート欄と環境状態カードを更新する
+    function updateEnvironmentPanel(card, data) {
+        const panel = card.querySelector(".alert-container");
+        let alertBox = panel.querySelector(".alert-message");
+
+        if (!alertBox) {
+            alertBox = document.createElement("div");
+            panel.appendChild(alertBox);
+        }
+
+        alertBox.className = `alert-message alert-${data.alert.type}`;
+        alertBox.replaceChildren(
+            createTextElement("strong", "", data.alert.title)
+        );
+
+        if (data.alerts.length > 0) {
+            const alertList = document.createElement("ul");
+            alertList.className = "alert-list";
+
+            data.alerts.forEach((alert) => {
+                alertList.appendChild(
+                    createTextElement("li", "", alert.message)
+                );
+            });
+
+            alertBox.appendChild(alertList);
+        } else if (data.alert.description) {
+            alertBox.appendChild(
+                createTextElement("p", "", data.alert.description)
+            );
+        }
+
+        updateEnvironmentStatuses(panel, data.environment_statuses);
+    }
+
+    // APIの判定結果で温度・湿度・土壌水分カードを作り直す
+    function updateEnvironmentStatuses(panel, statuses) {
+        let statusList = panel.querySelector(".environment-status-list");
+
+        if (statuses.length === 0) {
+            statusList?.remove();
+            return;
+        }
+
+        if (!statusList) {
+            statusList = document.createElement("div");
+            statusList.className = "environment-status-list";
+            panel.appendChild(statusList);
+        }
+
+        const iconNames = {
+            "温度": "thermometer",
+            "湿度": "droplets",
+            "土壌水分": "sprout",
+        };
+        const statusLabels = {
+            warning: "要注意",
+            normal: "正常",
+            unmeasured: "未計測",
+            unconfigured: "判定対象外",
+        };
+
+        const items = statuses.map((status) => {
+            const item = document.createElement("div");
+            item.className =
+                `environment-status status-${status.status}`;
+
+            const heading = document.createElement("div");
+            heading.className = "environment-status-heading";
+
+            const label = createTextElement(
+                "strong",
+                "environment-label",
+                status.label
+            );
+            const icon = document.createElement("i");
+            icon.dataset.lucide = iconNames[status.label];
+            icon.setAttribute("aria-hidden", "true");
+            label.prepend(icon);
+
+            heading.append(
+                label,
+                createTextElement(
+                    "span",
+                    "status-label",
+                    statusLabels[status.status] || "判定対象外"
+                )
+            );
+
+            item.append(
+                heading,
+                createTextElement(
+                    "p",
+                    "environment-value",
+                    status.value_display
+                ),
+                createTextElement(
+                    "p",
+                    "environment-description",
+                    status.message
+                )
+            );
+
+            return item;
+        });
+
+        statusList.replaceChildren(...items);
+        lucide.createIcons();
+    }
+
+    // 選択中デバイスの環境状態とアラートを取得する
+    async function refreshEnvironment(index) {
+        const card = cards[index];
+        const deviceId = card.dataset.deviceId;
+        const response = await fetch(
+            `/api/device-environment/?device_id=${encodeURIComponent(deviceId)}`
+        );
+
+        if (!response.ok) {
+            throw new Error(
+                `環境状態を取得できませんでした（${response.status}）`
+            );
+        }
+
+        const data = await response.json();
+
+        if (index !== activeIndex) {
+            return;
+        }
+
+        updateEnvironmentPanel(card, data);
+    }
+
+    deviceSwitcher?.addEventListener("pointerdown", (event) => {
+        if (event.pointerType !== "mouse" || event.button !== 0) {
+            return;
+        }
+
+        const tab = event.target.closest(".device-tab");
+        if (!tab) {
+            return;
+        }
+
+        isDraggingTabs = true;
+        dragStartTab = tab;
+        draggedAcrossTabs = false;
+    });
+
     deviceTabs.forEach((tab, index) => {
-        tab.addEventListener("click", () => activateCard(index));
+        tab.addEventListener("pointerenter", () => {
+            if (!isDraggingTabs || index === activeIndex) {
+                return;
+            }
+
+            draggedAcrossTabs = true;
+            activateCard(index);
+        });
+
+        tab.addEventListener("click", (event) => {
+            if (suppressNextTabClick) {
+                event.preventDefault();
+                suppressNextTabClick = false;
+                return;
+            }
+
+            activateCard(index);
+        });
+    });
+
+    document.addEventListener("pointerup", (event) => {
+        if (!isDraggingTabs) {
+            return;
+        }
+
+        const releasedTab = event.target.closest?.(".device-tab");
+        suppressNextTabClick =
+            draggedAcrossTabs && releasedTab === dragStartTab;
+
+        isDraggingTabs = false;
+        dragStartTab = null;
+        draggedAcrossTabs = false;
+
+        // ドラッグ終了後に発生するクリックだけを抑制し、次のクリックに影響させない
+        setTimeout(() => {
+            suppressNextTabClick = false;
+        }, 0);
+    });
+
+    document.addEventListener("pointercancel", () => {
+        isDraggingTabs = false;
+        dragStartTab = null;
+        draggedAcrossTabs = false;
+        suppressNextTabClick = false;
     });
 
     previousButton?.addEventListener("click", () => {

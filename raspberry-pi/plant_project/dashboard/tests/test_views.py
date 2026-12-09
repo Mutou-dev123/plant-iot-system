@@ -86,32 +86,27 @@ class PlantArchiveTests(TestCase):
         self.assertEqual(restore_response.status_code, 405)
 
 
+# ダッシュボードのデバイスカード表示用データを確認する
 class DashboardChartTests(TestCase):
 
     def setUp(self):
         user = get_user_model().objects.create_user(username="owner")
         self.client.force_login(user)
 
-    # 先頭の欠損は残し、有効性がある箇所から温度・湿度を前方補完する。
-    def test_initial_chart_forward_fills_temperature_and_humidity(self):
-        device = Device.objects.create(device_name="dashboard-chart-device")
-        start = timezone.now()
-        measurements = [
-            (None, None), (21, 40), (None, None), (23, 45), (None, None)
-        ]
-        for offset, (temperature, humidity) in enumerate(measurements):
-            SensorLog.objects.create(
-                device=device,
-                measured_at=start + timedelta(minutes=offset),
-                temperature=temperature,
-                humidity=humidity,
-            )
-
+    # 登録済みデバイスの情報をカードとしてテンプレートへ渡す
+    def test_dashboard_context_contains_device_cards(self):
+        device = Device.objects.create(
+            device_name="dashboard-device",
+        )
         response = self.client.get(reverse("dashboard"))
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context["temp_data"], [None, 21, 21, 23, 23])
-        self.assertEqual(response.context["humidity_data"], [None, 40, 40, 45, 45])
+        self.assertEqual(len(response.context["cards"]), 1)
+
+        card = response.context["cards"][0]
+        self.assertEqual(card["device"], device)
+        self.assertEqual(card["environment_statuses"], [])
+        self.assertEqual(card["alert"]["type"], "info")
 
 
 class WebAuthenticationTests(TestCase):
