@@ -205,12 +205,16 @@
             secondsUntilRefresh -= 1;
 
             if (secondsUntilRefresh <= 0) {
-                // 次の更新が終わってから、そのデバイスの間隔を再設定する
-                try {
-                    await refreshChart(activeIndex);
-                } catch (error) {
-                    console.error(error);
-                }
+                // グラフと環境情報を更新してから次のカウントダウンを始める
+                const index = activeIndex;
+                const results = await Promise.allSettled([
+                    refreshChart(index),
+                    refreshEnvironment(index),
+                ]);
+
+                results
+                    .filter((result) => result.status === "rejected")
+                    .filter((result) => console.error(result.reason));
 
                 // 更新中にカードが切り替わっていたら、切り替え先のタイマーを変えない
                 if (Number(card.dataset.deviceIndex) !== activeIndex) {
@@ -301,7 +305,7 @@
 
         if (!statusList) {
             statusList = document.createElement("div");
-            statusList.className = "environment-status-List";
+            statusList.className = "environment-status-list";
             panel.appendChild(statusList);
         }
 
