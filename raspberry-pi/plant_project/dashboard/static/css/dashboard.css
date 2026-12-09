@@ -301,10 +301,10 @@
 .device-carousel::before,
 .device-carousel::after {
     position: absolute;
-    top: 18px;
+    top: 0px;
     z-index: -1;
     width: calc(100% - 100px);
-    height: calc(100% - 36px);
+    height: 100%;
     padding: 20px;
     overflow: hidden;
     border: 1px solid var(--color-border);
@@ -321,13 +321,13 @@
 .device-carousel::before {
     left: 50%;
     content: attr(data-previous-name);
-    transform: translateX(calc(-50% - 38px)) scale(0.97);
+    transform: translateX(calc(-150% - 12px));
 }
 
 .device-carousel::after {
     left: 50%;
     content: attr(data-next-name);
-    transform: translateX(calc(-50% + 38px)) scale(0.97);
+    transform: translateX(calc(50% + 12px));
 }
 
 .device-carousel[data-previous-name=""]::before,
