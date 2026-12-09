@@ -53,20 +53,14 @@ class EnvironmentServiceTests(TestCase):
 
     # しきい値と同値の計測値は正常範囲として扱う
     def test_threshold_boundaries_are_normal(self):
-        sensor_values = (
-            (18, 40, 30),
-            (28, 70, 60),
-        )
-
-        for temperature, humidity, moisture in sensor_values:
+        boundary_values = (18, 28)
+        for value in boundary_values:
             with self.subTest(
-                temperature=temperature,
-                humidity=humidity,
-                moisture=moisture,
+                temperature=value,
             ):
                 result = EnvironmentService._check_sensor(
                     "temperature",
-                    temperature,
+                    value,
                     18,
                     28,
                     "°C",
@@ -88,9 +82,9 @@ class EnvironmentServiceTests(TestCase):
 
         self.assertEqual(
             [status["status"] for status in result["environment_statuses"]],
-            ["warning", "warning", "warning"],
+            ["warning", "warning", "normal"],
         )
-        self.assertTrue(result["has_alert"])
+        self.assertTrue(result["has_alerts"])
         self.assertEqual(len(result["alerts"]), 2)
         self.assertEqual(result["alert"]["type"], "warning")
 
@@ -108,7 +102,7 @@ class EnvironmentServiceTests(TestCase):
         result = EnvironmentService.get_device_environment(self.device)
 
         self.assertEqual(
-            result["environment_status"][0]["status"],
+            result["environment_statuses"][0]["status"],
             "unmeasured",
         )
         self.assertFalse(result["has_alerts"])
@@ -154,7 +148,7 @@ class EnvironmentServiceTests(TestCase):
                 for status in result["environment_statuses"]
             )
         )
-        self.assertFalse(result["has_alert"])
+        self.assertFalse(result["has_alerts"])
         self.assertEqual(result["alert"]["type"], "info")
 
     # ログがないデバイスは空の状態一覧と情報アラートを返す
@@ -162,8 +156,8 @@ class EnvironmentServiceTests(TestCase):
         result = EnvironmentService.get_device_environment(self.device)
 
         self.assertEqual(result["environment_statuses"], [])
-        self.assertFalse("has_alerts")
-        self.assertEqual(["alert"]["type"], "info")
+        self.assertFalse(result["has_alerts"])
+        self.assertEqual(result["alert"]["type"], "info")
 
     # 判定対象には計測日時が最も新しいログを使う
     def test_uses_latest_sensor_log(self):

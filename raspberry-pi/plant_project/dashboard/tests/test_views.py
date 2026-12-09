@@ -101,9 +101,9 @@ class DashboardChartTests(TestCase):
         response = self.client.get(reverse("dashboard"))
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.content["cards"]), 1)
+        self.assertEqual(len(response.context["cards"]), 1)
 
-        card = response.content["cards"][0]
+        card = response.context["cards"][0]
         self.assertEqual(card["device"], device)
         self.assertEqual(card["environment_statuses"], [])
         self.assertEqual(card["alert"]["type"], "info")
