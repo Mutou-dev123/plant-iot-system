@@ -147,6 +147,12 @@ urlpatterns = [
     ),
 
     path(
+        "api/device-environment/",
+        api.device_environment,
+        name="api_device_environment",
+    ),
+
+    path(
         "api/device_config/",
         api.device_config,
         name="api_device_config",
