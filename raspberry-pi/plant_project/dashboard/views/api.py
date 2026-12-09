@@ -194,7 +194,7 @@ def device_environment(request):
 
     if not device_id or not device_id.isdecimal():
         return JsonResponse(
-            {"error", "A valid device_id query parameter is required."},
+            {"error": "A valid device_id query parameter is required."},
             status=400,
         )
 

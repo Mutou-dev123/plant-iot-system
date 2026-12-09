@@ -178,7 +178,10 @@ class ChartDataAPITests(TestCase):
         )
 
         with timezone.override(ZoneInfo("Asia/Tokyo")):
-            response = self.client.get(reverse("api_chart_data"))
+            response = self.client.get(
+                reverse("api_chart_data"),
+                {"device_id": device.pk},
+            )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
@@ -191,10 +194,83 @@ class ChartDataAPITests(TestCase):
             },
         )
 
-        # 未ログインの場合は、ログイン画面へリダイレクトする。
+        # 未ログインの時はグラフAPIからログイン画面へリダイレクトする
         def test_redirects_to_login_when_not_authenticated(self):
             self.client.logout()
-            response = self.client.get(reverse("api_chart_data"))
+            response = self.client.get(
+                reverse("api_chart_data"),
+                {"device_id": 1},
+            )
 
             self.assertEqual(response.status_code, 302)
             self.assertIn(reverse("login"), response.url)
+
+
+# 環境情報APIの認証と応答内容を確認する
+class DeviceEnvironmentAPITests(TestCase):
+
+    def setUp(self):
+        user = get_user_model().objects.create_user("environment-owner")
+        self.client.force_login(user)
+        self.device = Device.objects.create(
+            device_name="environment-api-device",
+        )
+
+    # ログがないデバイスにも環境情報と初期アラートを返す
+    def test_returns_environment_for_device_without_logs(self):
+        response = self.client.get(
+            reverse("api_device_environment"),
+            {"device_id": self.device.pk},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "environment_statuses": [],
+                "alerts": [],
+                "has_alerts": False,
+                "alert": {
+                    "type": "info",
+                    "title": "データ未取得",
+                    "description": "このデバイスのセンサーデータはまだありません",
+                },
+            },
+        )
+
+    # device_idがない場合は400を返す
+    def test_returns_400_without_device_id(self):
+        response = self.client.get(reverse("api_device_environment"))
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("error", response.json())
+
+    # 数字以外のdevice_idは400を返す
+    def test_returns_400_for_invalid_device_id(self):
+        response = self.client.get(
+            reverse("api_device_environment"),
+            {"device_id": "invalid"},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("error", response.json())
+
+    # 存在しないデバイスIDには404を返す
+    def test_returns_404_for_unknown_device(self):
+        response = self.client.get(
+            reverse("api_device_environment"),
+            {"device_id": 999999},
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    # 未ログイン時はログイン画面へリダイレクトする
+    def test_redirects_to_login_when_not_authenticated(self):
+        self.client.logout()
+        response = self.client.get(
+            reverse("api_device_environment"),
+            {"device_id": self.device.pk},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("login"), response.url)

@@ -86,6 +86,7 @@ class PlantArchiveTests(TestCase):
         self.assertEqual(restore_response.status_code, 405)
 
 
+# ダッシュボードにデバイス別の環境情報を渡す処理を確認する
 class DashboardChartTests(TestCase):
 
     def setUp(self):
