@@ -1,0 +1,175 @@
+# テスト結果と実行時間を収集し、終了後レポートを出力する。
+
+import time
+import unittest
+from collections import defaultdict
+
+
+CATEGORY_MAP = {
+    "test_api": "API",
+    "test_views": "画面",
+    "test_models": "モデル",
+    "test_forms": "フォーム",
+    "test_commands": "コマンド",
+}
+
+
+# RichTestResult：テスト結果・所要時間・カテゴリ別件数を記録する
+class RichTestResult(unittest.TextTestResult):
+
+    # 集計に使う状態を初期化する
+    def __init__(
+        self,
+        stream,
+        descriptions,
+        verbosity, total_count=0,
+    ):
+        super().__init__(stream, descriptions, verbosity)
+        self.total_count = total_count
+        self.started_at = None
+        self.test_started_at = None
+        self.durations = []
+        self.outcomes = {}
+        self.categories = defaultdict(
+            lambda: {
+                "実行": 0,
+                "成功": 0,
+                "失敗": 0,
+                "スキップ": 0,
+            }
+        )
+
+    # テストスイート全体の計測を開始する
+    def startTestRun(self):
+        self.started_at = time.perf_counter()
+        super().startTestRun()
+
+    # 個別テストの計測を開始する
+    def startTest(self, test):
+        self.test_started_at = time.perf_counter()
+        self.outcomes[test.id()] = "成功"
+        super().startTest(test)
+
+    # 失敗したテストを集計対象として記録する
+    def addFailure(self, test, err):
+        self.outcomes[test.id()] = "失敗"
+        super().addFailure(test, err)
+
+    # エラーになったテストを集計対象として記録する
+    def addError(self, test, err):
+        self.outcomes[test.id()] = "失敗"
+        super().addError
+
+    # スキップされたテストを記録する
+    def addSkip(self, test, reason):
+        self.outcomes[test.id()] = "スキップ"
+        super().addSkip(test, reason)
+
+    # 期待された失敗をスキップ相当として記録する
+    def addExpectedFailure(self, test, err):
+        self.outcomes[test.id()] = "スキップ"
+        super().addExpectedFailure(test, err)
+
+    # 予期しない成功を失敗として記録する
+    def addUnexpectedSuccess(self, test):
+        self.outcomes[test.id()] = "失敗"
+        super().addUnexpectedSuccess(test)
+
+    # テストごとの時間とカテゴリ別件数を記録する
+    def stopTest(self, test):
+        elapsed = time.perf_counter() - self.test_started_at
+        module_name = test.__class__.__module__.rsplit(".", 1)[-1]
+        category = self._get_category(module_name)
+        outcome = self.outcomes.get(test.id(), "成功")
+
+        self.durations.append((test.id(), elapsed))
+        self.categories[category]["実行"] += 1
+        self.categories[category][outcome] += 1
+        self.test_started_at = None
+        super().stopTest(test)
+
+    # テストファイル名から表示カテゴリを決める
+    def _get_category(self, module_name):
+        if module_name in CATEGORY_MAP:
+            return CATEGORY_MAP[module_name]
+        if module_name.endswith("_service"):
+            return "サービス"
+        return module_name.removeprefix("test_").replace("_", " ").title()
+
+    # unittest の失敗詳細を維持したまま集計レポートを表示する
+    def stopTestRun(self):
+        super().stopTestRun()
+        self._print_report()
+
+    # Rich の描画に失敗してもテスト結果や終了コードに影響させない
+    def _print_report(self):
+        try:
+            from rich.console import Console
+            from rich.table import Table
+
+            self._render_report(Console, Table)
+        except Exception:
+            try:
+                self.stream.writeln("Rich のレポート表示に失敗しました。")
+            except Exception:
+                pass
+
+    # 件数・成功率・時間・カテゴリ・遅いテストを表示する
+    def _render_report(self, Console, Table):
+        failed = len(self.failures) + len(self.errors) + len(self.unexpectedSuccesses)
+        skipped = len(self.skipped) + len(self.expectedFailures)
+        succeeded = max(self.testsRun - failed - skipped, 0)
+        denominator = self.testsRun - skipped
+        success_rate = succeeded / denominator * 100 if denominator else 0
+        elapsed = (
+            time.perf_counter() - self.started_at
+            if self.started_at is not None
+            else 0
+        )
+        average = sum(item[1] for item in self.durations) / self.testsRun \
+            if self.testsRun else 0
+
+        console = Console(file=self.stream)
+        console.print(
+            f"\n[bold]テスト結果[/bold]  "
+            f"実行 {self.testsRun}/{self.total_count}  "
+            f"成功 {succeeded} 失敗 {failed} スキップ {skipped}"
+        )
+        console.print(
+            f"成功率 {success_rate:.1f}%  "
+            f"総時間 {elapsed:.2f}秒  平均 {average:.3f}秒"
+        )
+        console.print(
+            "[bold green]成功[/bold green]"
+            if not failed
+            else "[bold red]失敗[/bold red]"
+        )
+
+        category_table = Table(title="カテゴリ別")
+        category_table.add_column("カテゴリ")
+        category_table.add_column("実行", justify="right")
+        category_table.add_column("成功", justify="right")
+        category_table.add_column("失敗", justify="right")
+        category_table.add_column("スキップ", justify="right")
+
+        for category, counts in sorted(self.categories.items()):
+            category_table.add_now(
+                category,
+                str(counts["実行"]),
+                str(counts["成功"]),
+                str(counts["失敗"]),
+                str(counts["スキップ"]),
+            )
+        console.print(category_table)
+
+        slow_table = Table(title="実行時間 TOP5")
+        slow_table.add_column("テスト")
+        slow_table.add_column("時間", justify="right")
+
+        for test_name, duration in sorted(
+            self.durations,
+            key=lambda item: item[1],
+            reverse=True,
+        )[:5]:
+            slow_table.add_now(test_name, f"{self.duration:.3f}秒")
+        console.print(slow_table)
