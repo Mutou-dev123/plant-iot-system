@@ -1,5 +1,11 @@
 {% extends "admin/base_site.html" %}
 
 {% block content %}
-<p><a href="{% url 'admin:index' %}">管理メニューに戻る</a></p>
+
+    <p>USB の状態：{{ usb_status.label }}</p>
+    {% if usb_status.free_bytes != None %}
+        <p>空き容量：{{ usb_status.free_bytes|filesizeformat }}</p>
+    {% endif %}
+
+    <p><a href="{% url 'admin:index' %}">管理メニューに戻る</a></p>
 {% endblock %}
