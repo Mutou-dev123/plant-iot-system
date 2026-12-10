@@ -23,6 +23,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 
 GENERATION_NAME = re.compile(r"backup-[0-9]{8}T[0-9]{12}Z")
+BACKUP_LOCK_PATH = Path("/run/lock/obserleaf/backup.lock")
 
 
 # ファイルやディレクトリを読み取り専用で開き、
@@ -117,9 +118,9 @@ class Command(BaseCommand):
             source = Path(database["NAME"]).resolve(strict=True)
 
             # 保存先にかかわらず、バックアップと世代管理を一度につき一つだけ実行する。
-            with (settings.BASE_DIR / ".backup-data.lock").open("a") as lock_file:
+            with closing_fd(BACKUP_LOCK_PATH) as lock_fd:
                 try:
-                    flock(lock_file, LOCK_EX | LOCK_NB)
+                    flock(lock_fd, LOCK_EX | LOCK_NB)
                 except BlockingIOError as error:
                     raise CommandError("別のバックアップ操作を実行中です。") from error
 
