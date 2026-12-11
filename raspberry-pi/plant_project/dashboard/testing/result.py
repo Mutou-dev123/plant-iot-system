@@ -16,13 +16,13 @@ CATEGORY_MAP = {
 
 # RichTestResult：テスト結果・所要時間・カテゴリ別件数を記録する
 class RichTestResult(unittest.TextTestResult):
-
     # 集計に使う状態を初期化する
     def __init__(
         self,
         stream,
         descriptions,
-        verbosity, total_count=0,
+        verbosity,
+        total_count=0,
     ):
         super().__init__(stream, descriptions, verbosity)
         self.total_count = total_count
@@ -58,7 +58,7 @@ class RichTestResult(unittest.TextTestResult):
     # エラーになったテストを集計対象として記録する
     def addError(self, test, err):
         self.outcomes[test.id()] = "失敗"
-        super().addError
+        super().addError(test, err)
 
     # スキップされたテストを記録する
     def addSkip(self, test, reason):
@@ -116,7 +116,11 @@ class RichTestResult(unittest.TextTestResult):
 
     # 件数・成功率・時間・カテゴリ・遅いテストを表示する
     def _render_report(self, Console, Table):
-        failed = len(self.failures) + len(self.errors) + len(self.unexpectedSuccesses)
+        failed = (
+            len(self.failures)
+            + len(self.errors)
+            + len(self.unexpectedSuccesses)
+        )
         skipped = len(self.skipped) + len(self.expectedFailures)
         succeeded = max(self.testsRun - failed - skipped, 0)
         denominator = self.testsRun - skipped
@@ -126,8 +130,11 @@ class RichTestResult(unittest.TextTestResult):
             if self.started_at is not None
             else 0
         )
-        average = sum(item[1] for item in self.durations) / self.testsRun \
-            if self.testsRun else 0
+        average_duration = (
+            sum(duration for _, duration in self.durations) / self.testsRun
+            if self.testsRun
+            else 0
+        )
 
         console = Console(file=self.stream)
         console.print(
@@ -137,7 +144,8 @@ class RichTestResult(unittest.TextTestResult):
         )
         console.print(
             f"成功率 {success_rate:.1f}%  "
-            f"総時間 {elapsed:.2f}秒  平均 {average:.3f}秒"
+            f"総時間 {elapsed:.2f}秒  "
+            f"平均 {average_duration:.3f}秒"
         )
         console.print(
             "[bold green]成功[/bold green]"
@@ -153,7 +161,7 @@ class RichTestResult(unittest.TextTestResult):
         category_table.add_column("スキップ", justify="right")
 
         for category, counts in sorted(self.categories.items()):
-            category_table.add_now(
+            category_table.add_row(
                 category,
                 str(counts["実行"]),
                 str(counts["成功"]),
@@ -171,5 +179,5 @@ class RichTestResult(unittest.TextTestResult):
             key=lambda item: item[1],
             reverse=True,
         )[:5]:
-            slow_table.add_now(test_name, f"{self.duration:.3f}秒")
+            slow_table.add_row(test_name, f"{duration:.3f}秒")
         console.print(slow_table)
