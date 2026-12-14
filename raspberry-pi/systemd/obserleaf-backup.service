@@ -1,0 +1,14 @@
+
+[Unit]
+Description=ObserLeaf backup to USB
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/plant-iot-system/raspberry-pi/plant_project
+EnvironmentFile=/etc/obserleaf/django.env
+LoadCredential=django.env:/etc/obserleaf/django.env
+ExecStartPre=/usr/bin/python3 -I -c \
+    "import os, sys; uuid = os.getenv('OBSERLEAF_BACKUP_USB_UUID', '').strip(); mount = os.getenv('OBSERLEAF_BACKUP_USB_MOUNT', ''); sys.exit(0 if uuid and os.path.isabs(mount) and mount != '/' and os.path.realpath(mount) == mount else 'USB UUID or mount path is missing or invalid')"
+ExecStart=/home/pi/plant-iot-system/venv/bin/python manage.py backup_data --to ${OBSERLEAF_BACKUP_USB_MOUNT}
+ExecStopPost=!/usr/local/libexec/obserleaf-backup-record-result backup
