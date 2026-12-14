@@ -4,9 +4,9 @@
 
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import render
-from django.utils import timezone
 
-from dashboard.models import SensorLog
+from dashboard.models import Device
+from dashboard.services.environment_service import EnvironmentService
 
 
 # ==========================================
@@ -73,164 +73,24 @@ def check_environment(label, value, minimum, maximum, unit):
     }
 
 
-# ==========================================
-# ダッシュボード
-# ==========================================
+# ダッシュボード画面にデバイス別の環境情報を表示する
 @login_required
 def index(request):
+    # デバイスごとに、画面へ渡すカード情報を作る
+    cards = []
 
-    latest_log = (
-        SensorLog.objects
-        .select_related("device__plant__plant_master")
-        .first()
-    )
-
-    history_logs = list(
-        SensorLog.objects.all()[:20]
-    )
-    history_logs.reverse()
-
-    if latest_log:
-        interval_seconds = latest_log.device.interval_seconds
-    else:
-        interval_seconds = 300
-
-    # ==========================
-    # グラフ用データ
-    # ==========================
-
-    time_labels = [
-        timezone.localtime(log.measured_at).strftime("%H:%M:%S")
-        for log in history_logs
-    ]
-
-    temp_data = []
-    last_temp = None
-
-    for log in history_logs:
-
-        if log.temperature is not None:
-            last_temp = log.temperature
-
-        temp_data.append(last_temp)
-
-    humidity_data = []
-    last_humidity = None
-
-    for log in history_logs:
-
-        if log.humidity is not None:
-            last_humidity = log.humidity
-
-        humidity_data.append(last_humidity)
-
-    moisture_data = [
-        log.moisture
-        for log in history_logs
-    ]
-
-    # ==========================
-    # 環境判定・アラート
-    # ==========================
-
-    environment_statuses = []
-    alerts = []
-    plant_master = None
-
-    # 植物マスタの取得
-    if latest_log:
-        plant = latest_log.plant
-
-        if plant:
-            plant_master = plant.plant_master
-
-    # 植物マスタがない場合も判定カードを作成する
-    if latest_log:
-
-        # マスタがない場合はしきい値を None にする
-        if plant_master:
-            temperature_min = plant_master.optimal_temperature_min
-            temperature_max = plant_master.optimal_temperature_max
-
-            humidity_min = plant_master.optimal_humidity_min
-            humidity_max = plant_master.optimal_humidity_max
-
-            moisture_min = plant_master.optimal_moisture_min
-            moisture_max = plant_master.optimal_moisture_max
-
-        else:
-            temperature_min = temperature_max = None
-            humidity_min = humidity_max = None
-            moisture_min = moisture_max = None
-
-        sensor_settings = [
-            (
-                "温度",
-                latest_log.temperature,
-                temperature_min,
-                temperature_max,
-                "℃",
-            ),
-            (
-                "湿度",
-                latest_log.humidity,
-                humidity_min,
-                humidity_max,
-                "%",
-            ),
-            (
-                "土壌水分",
-                latest_log.moisture,
-                moisture_min,
-                moisture_max,
-                "%",
-            ),
-        ]
-
-        for label, value, minimum, maximum, unit in sensor_settings:
-
-            status = check_environment(
-                label=label,
-                value=value,
-                minimum=minimum,
-                maximum=maximum,
-                unit=unit,
-            )
-
-            # マスタがない場合は、値を表示するが判定対象外にする
-            if not plant_master and value is not None:
-                status["status"] = "unconfigured"
-                status["message"] = (
-                    "植物マスタ未設定のため判定対象外です。"
-                )
-
-            environment_statuses.append(status)
-
-            if status["status"] == "warning":
-                alerts.append(status)
-
-    # ==========================
-    # テンプレートへ渡すデータ
-    # ==========================
-
-    context = {
-        "latest": latest_log,
-        "history": history_logs,
-        "interval": interval_seconds,
-
-        "time_labels": time_labels,
-        "temp_data": temp_data,
-        "humidity_data": humidity_data,
-        "moisture_data": moisture_data,
-
-        "plant_master": plant_master,
-        "environment_statuses": environment_statuses,
-        "alerts": alerts,
-        "has_alerts": bool(alerts),
-    }
+    for device in Device.objects.order_by("device_name", "pk"):
+        environment = EnvironmentService.get_device_environment(device)
+        cards.append({
+            "device": device,
+            **environment,
+        })
 
     return render(
         request,
         "dashboard/dashboard.html",
-        context
+        {
+            "cards": cards,
+        },
     )
+

@@ -15,6 +15,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.utils import timezone
 
 from dashboard.services.sensor_service import SensorService
+from dashboard.services.environment_service import EnvironmentService
 
 from dashboard.models import Device, SensorLog
 
@@ -145,8 +146,22 @@ def report_applied_config(request):
 @login_required
 def chart_data(request):
 
+    device_id = request.GET.get("device_id")
+    if not device_id or not device_id.isdecimal():
+        return JsonResponse(
+            {"error": "A valid device_id query parameter is required."},
+            status=400,
+        )
+
+    if not Device.objects.filter(pk=device_id).exists():
+        return JsonResponse(
+            {"error": "Device not found."},
+            status=404,
+        )
+
     logs = list(
-        SensorLog.objects.all()[:20]
+        SensorLog.objects
+        .filter(device_id=device_id)[:20]
     )
     logs.reverse()
 
@@ -170,6 +185,35 @@ def chart_data(request):
     }
 
     return JsonResponse(data)
+
+
+# 指定デバイスの環境状態とアラートを返す
+@login_required
+def device_environment(request):
+    device_id = request.GET.get("device_id")
+
+    if not device_id or not device_id.isdecimal():
+        return JsonResponse(
+            {"error": "A valid device_id query parameter is required."},
+            status=400,
+        )
+
+    device = Device.objects.filter(pk=device_id).first()
+
+    if device is None:
+        return JsonResponse(
+            {"error": "Device not found."},
+            status=404,
+        )
+
+    environment = EnvironmentService.get_device_environment(device)
+
+    return JsonResponse({
+        "environment_statuses": environment["environment_statuses"],
+        "alerts": environment["alerts"],
+        "has_alerts": environment["has_alerts"],
+        "alert": environment["alert"],
+    })
 
 
 # ==========================================
