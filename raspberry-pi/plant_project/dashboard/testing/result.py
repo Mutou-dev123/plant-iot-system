@@ -78,6 +78,8 @@ class RichTestResult(unittest.TextTestResult):
         total_count=0,
     ):
         super().__init__(stream, descriptions, verbosity)
+        self.dots = False
+        self.showAll = False
         self.total_count = total_count
         self.started_at = None
         self.test_started_at = None
