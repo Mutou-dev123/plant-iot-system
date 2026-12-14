@@ -333,3 +333,44 @@ class RichDiscoverRunnerTests(unittest.TestCase):
             runner = RichDiscoverRunner()
 
             self.assertFalse(runner._can_use_rich())
+
+    # Rich ランナーで混在スイートの件数と終了判定を確認する
+    def test_run_suite_reports_mixed_results(self):
+        from contextlib import redirect_stderr
+
+        from dashboard.testing.runner import RichDiscoverRunner
+
+        # MixedSuite；統合確認用の成功・失敗・スキップテスト
+        class MixedSuite(unittest.TestCase):
+            # 成功するテスト
+            def test_success(self):
+                pass
+
+            # 失敗するテスト
+            def test_failure(self):
+                self.fail("統合確認用の失敗")
+
+            # スキップするテスト
+            @unittest.skip("統合確認用のスキップ")
+            def test_skipped(self):
+                pass
+
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(MixedSuite)
+        runner = RichDiscoverRunner(verbosity=0)
+
+        with(
+            redirect_stderr(io.StringIO()),
+            patch.object(runner, "_can_use_rich", return_value=True),
+            patch.object(RichTestResult, "_start_live"),
+            patch.object(RichTestResult, "_print_report"),
+        ):
+            result = runner.run_suite(suite)
+
+        self.assertEqual(result.testsRun, 3)
+        self.assertEqual(len(result.failures), 1)
+        self.assertEqual(len(result.skipped), 1)
+        self.assertEqual(result.completed, 3)
+        self.assertEqual(result.progress_counts["success"], 1)
+        self.assertEqual(result.progress_counts["failed"], 1)
+        self.assertEqual(result.progress_counts["skipped"], 1)
+        self.assertFalse(result.wasSuccessful())
