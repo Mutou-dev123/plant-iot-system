@@ -10,6 +10,16 @@
         <p>空き容量：{{ usb_status.free_bytes|filesizeformat }}</p>
     {% endif %}
 
+    <form method="post" action="{% url 'admin_backup_run' %}">
+        {% csrf_token %}
+        <button type="submit">バックアップを実行</button>
+    </form>
+
+    <form method="post" action="{% url 'admin_backup_unmount' %}">
+        {% csrf_token %}
+        <button type="submit">USB を取り外す</button>
+    </form>
+
     <h2>前回の実行結果</h2>
     <ul>
         {% for operation_label, result in operation_results %}

@@ -17,10 +17,21 @@ Including another URLconf
 from django.contrib import admin
 from django.contrib.auth import views as auth_views
 from django.urls import path, include
-from dashboard.admin.backup import backup_page
+
+from dashboard.admin.backup import backup_page, backup_run, backup_unmount
 
 urlpatterns = [
     path('admin/backup/', admin.site.admin_view(backup_page), name="admin_backup"),
+    path(
+        'admin/backup/run/',
+        admin.site.admin_view(backup_run),
+        name="admin/backup_run",
+    ),
+    path(
+        'admin/backup/unmount/',
+        admin.site.admin_view(backup_unmount),
+        name="admin_backup_unmount",
+    ),
     path('admin/', admin.site.urls),
     path(
         'accounts/login/',
