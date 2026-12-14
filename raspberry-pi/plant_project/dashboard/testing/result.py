@@ -1,4 +1,4 @@
-# テスト結果と実行時間を収集し、終了後レポートを出力する。
+# テスト結果・実行時間を収集し、実行中と終了後のレポートを表示する。
 
 import time
 import unittest
@@ -12,6 +12,59 @@ CATEGORY_MAP = {
     "test_forms": "フォーム",
     "test_commands": "コマンド",
 }
+
+
+# RichProgressDisplay：テスト結果から進捗表示を組み立てる
+class RichProgressDisplay:
+    # 表示対象のテスト結果を保持する
+    def __init__(self, result):
+        self.result = result
+
+    # Live の再描画時に最新の進捗を返す
+    def __rich_console__(self, console, options):
+        from rich.console import Group
+        from rich.panel import Panel
+        from rich.text import Text
+
+        result = self.result
+        total = result.total_count
+        completed = result.completed
+        remaining = max(total - completed, 0)
+        bar_width = 24
+        progress_rate = completed / total if total else 0
+        filled_width = int(progress_rate * bar_width)
+        progress_bar = "█" * filled_width + "░" * (
+            bar_width - filled_width
+        )
+
+        elapsed = (
+            time.perf_counter() - result.started_at
+            if result.started_at is not None
+            else 0
+        )
+        if completed:
+            average_duration = sum(
+                duration for _, duration in result.durations
+            ) / completed
+            eta = average_duration * remaining
+            eta_text = f"{eta:.1f}秒"
+        elif remaining:
+            eta_text = "計算中"
+        else:
+            eta_text = "0.0秒"
+
+        lines = Group(
+            Text(f"{completed}/{total} テスト完了  残り {remaining}"),
+            Text(progress_bar, style="green"),
+            Text(
+                "成功 {success}  失敗 {failed}  スキップ {skipped}".format(
+                    **result.progress_counts
+                )
+            ),
+            Text(f"現在: {result.current_test}"),
+            Text(f"経過: {elapsed:.1f}秒  ETA: {eta_text}"),
+        )
+        yield Panel(lines, title="テスト進捗")
 
 
 # RichTestResult：テスト結果・所要時間・カテゴリ別件数を記録する
@@ -38,15 +91,45 @@ class RichTestResult(unittest.TextTestResult):
                 "スキップ": 0,
             }
         )
+        self.progress = None
+        self.progress_task_id = None
+        self.live = None
+        self.current_test = "準備中"
+        self.completed = 0
+        self.progress_counts = {
+            "success": 0,
+            "failed": 0,
+            "skipped": 0,
+        }
 
-    # テストスイート全体の計測を開始する
+    # テストスイート全体の計測と Live 表示を開始する
     def startTestRun(self):
         self.started_at = time.perf_counter()
         super().startTestRun()
+        self._start_live()
 
-    # 個別テストの計測を開始する
+    # Live 表示を開始する
+    def _start_live(self):
+        try:
+            from rich.console import Console
+            from rich.live import Live
+
+            console = Console(file=self.stream)
+            self.live = Live(
+                RichProgressDisplay(self),
+                console=console,
+                refresh_per_second=5,
+                redirect_stdout=True,
+                redirect_stderr=True,
+            )
+            self.live.start()
+        except Exception:
+            self.live = None
+
+    # 個別テストの計測を開始し、表示中のテスト名を更新する
     def startTest(self, test):
         self.test_started_at = time.perf_counter()
+        self.current_test = test.id()
         self.outcomes[test.id()] = "成功"
         super().startTest(test)
 
@@ -75,7 +158,13 @@ class RichTestResult(unittest.TextTestResult):
         self.outcomes[test.id()] = "失敗"
         super().addUnexpectedSuccess(test)
 
-    # テストごとの時間とカテゴリ別件数を記録する
+    # サブテストの失敗も親テストの結果へ反映する
+    def addSubTest(self, test, subtest, err):
+        if err is not None:
+            self.outcomes[test.id()] = "失敗"
+        super().addSubTest(test, subtest, err)
+
+    # テストごとの時間・カテゴリ・進捗件数を記録する
     def stopTest(self, test):
         elapsed = time.perf_counter() - self.test_started_at
         module_name = test.__class__.__module__.rsplit(".", 1)[-1]
@@ -85,6 +174,19 @@ class RichTestResult(unittest.TextTestResult):
         self.durations.append((test.id(), elapsed))
         self.categories[category]["実行"] += 1
         self.categories[category][outcome] += 1
+        self.completed += 1
+
+        count_key = {
+            "成功": "success",
+            "失敗": "failed",
+            "スキップ": "skipped",
+        }[outcome]
+        self.progress_counts[count_key] += 1
+        self.current_test = (
+            "完了"
+            if self.completed >= self.total_count
+            else "次のテストを待機中"
+        )
         self.test_started_at = None
         super().stopTest(test)
 
@@ -96,8 +198,15 @@ class RichTestResult(unittest.TextTestResult):
             return "サービス"
         return module_name.removeprefix("test_").replace("_", " ").title()
 
-    # unittest の失敗詳細を維持したまま集計レポートを表示する
+    # Live 表示を停止して終了後レポートを出力する
     def stopTestRun(self):
+        if self.live is not None:
+            try:
+                self.live.stop()
+            except Exception:
+                pass
+            self.live = None
+
         super().stopTestRun()
         self._print_report()
 
@@ -147,11 +256,14 @@ class RichTestResult(unittest.TextTestResult):
             f"総時間 {elapsed:.2f}秒  "
             f"平均 {average_duration:.3f}秒"
         )
-        console.print(
-            "[bold green]成功[/bold green]"
-            if not failed
-            else "[bold red]失敗[/bold red]"
-        )
+
+        if self.completed < self.total_count:
+            status = "[bold yellow]中断・途中終了[/bold yellow]"
+        elif failed:
+            status = "[bold red]失敗[/bold red]"
+        else:
+            status = "[bold green]成功[/bold green]"
+        console.print(status)
 
         category_table = Table(title="カテゴリ別")
         category_table.add_column("カテゴリ")
