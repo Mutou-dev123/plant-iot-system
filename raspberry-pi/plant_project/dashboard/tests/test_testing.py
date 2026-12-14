@@ -1,11 +1,14 @@
-# カスタムテスト結果の集計と表示内容を確認する。
+# カスタムテスト結果の集計と Live 表示を確認する。
 
 import io
 import sys
 import time
 import unittest
+from unittest.mock import MagicMock, patch
 
-from dashboard.testing.result import RichTestResult
+from rich.console import Console
+
+from dashboard.testing.result import RichProgressDisplay, RichTestResult
 
 
 # CaptureTable：Rich の表形式出力をテスト用に記録する
@@ -43,7 +46,7 @@ class CaptureConsole:
         self.output.append(value)
 
 
-# RichTestResultTests：結果収集と集計表示を検証する
+# RichTestResultTests：結果集計と Live 表示を検証する
 class RichTestResultTests(unittest.TestCase):
     # テスト結果クラスと出力記録を初期化する
     def setUp(self):
@@ -59,15 +62,21 @@ class RichTestResultTests(unittest.TestCase):
 
     # 成功・失敗・スキップをカテゴリ別に集計する
     def test_stop_test_counts_outcomes_by_category(self):
+        # ApiSampleCase：APIカテゴリの集計に使うテスト
         class ApiSampleCase(unittest.TestCase):
+            # 成功結果として扱うテストメソッド
             def sample_success(self):
                 pass
 
+        # ServiceSampleCase：サービスカテゴリの集計に使うテスト
         class ServiceSampleCase(unittest.TestCase):
+            # 失敗結果として扱うテストメソッド
             def sample_failure(self):
                 pass
 
+        # UnknownSampleCase：未知カテゴリの集計に使うテスト
         class UnknownSampleCase(unittest.TestCase):
+            # スキップ結果として扱うテストメソッド
             def sample_skipped(self):
                 pass
 
@@ -81,7 +90,9 @@ class RichTestResultTests(unittest.TestCase):
         failure_test = ServiceSampleCase("sample_failure")
         skipped_test = UnknownSampleCase("sample_skipped")
 
-        self.result.startTestRun()
+        # 集計テスト中に実端末の Live を起動しない
+        with patch.object(self.result, "_start_live"):
+            self.result.startTestRun()
 
         self.result.startTest(success_test)
         self.result.stopTest(success_test)
@@ -98,6 +109,10 @@ class RichTestResultTests(unittest.TestCase):
         self.result.stopTest(skipped_test)
 
         self.assertEqual(self.result.testsRun, 3)
+        self.assertEqual(self.result.completed, 3)
+        self.assertEqual(self.result.progress_counts["success"], 1)
+        self.assertEqual(self.result.progress_counts["failed"], 1)
+        self.assertEqual(self.result.progress_counts["skipped"], 1)
         self.assertEqual(self.result.categories["API"]["成功"], 1)
         self.assertEqual(self.result.categories["サービス"]["失敗"], 1)
         self.assertEqual(
@@ -111,6 +126,7 @@ class RichTestResultTests(unittest.TestCase):
         self.result.failures.append((object(), "traceback"))
         self.result.skipped.append((object(), "理由"))
         self.result.started_at = time.perf_counter()
+        self.result.completed = 3
         self.result.durations = [
             ("tests.test_success", 1.0),
             ("tests.test_failure", 2.0),
@@ -132,6 +148,7 @@ class RichTestResultTests(unittest.TestCase):
     def test_slowest_tests_are_sorted_by_duration(self):
         self.result.testsRun = 2
         self.result.started_at = time.perf_counter()
+        self.result.completed = 2
         self.result.durations = [
             ("tests.test_fast", 0.1),
             ("tests.test_slow", 2.0),
@@ -146,3 +163,73 @@ class RichTestResultTests(unittest.TestCase):
         )
 
         self.assertEqual(slow_table.rows[0][0], "tests.test_slow")
+
+    # 端末に Rich Live を開始し、出力をリダイレクトする
+    @patch("rich.live.Live")
+    @patch("rich.console.Console")
+    def test_start_live_starts_live_display(self, console_class, live_class):
+        self.result._start_live()
+
+        console_class.assert_called_once_with(file=self.stream)
+        live_class.assert_called_once()
+        live_class.return_value.start.assert_called_once()
+        self.assertEqual(
+            live_class.call_args.kwargs["redirect_stdout"],
+            True,
+        )
+        self.assertEqual(
+            live_class.call_args.kwargs["redirect_stderr"],
+            True,
+        )
+        self.assertIs(self.result.live, live_class.return_value)
+
+    # テスト終了時に Live を止めて終了後レポートを出す
+    def test_stop_test_run_stops_live_before_printing_report(self):
+        live = MagicMock()
+        self.result.live = live
+
+        with patch.object(self.result, "_print_report") as print_report:
+            self.result.stopTestRun()
+
+        live.stop.assert_called_once()
+        print_report.assert_called_once()
+        self.assertIsNone(self.result.live)
+
+    # Live 表示に現在のテスト・残数・時間を含める
+    def test_progress_display_shows_current_test_and_eta(self):
+        self.result.total_count = 3
+        self.result.started_at = time.perf_counter() - 4
+        self.result.completed = 1
+        self.result.current_test = "dashboard.tests.test_api.ApiTests.test_one"
+        self.result.durations = [("dashboard.tests.test_api.ApiTests.test_zero", 2.0)]
+        self.result.progress_counts = {
+            "success": 1,
+            "failed": 0,
+            "skipped": 0,
+        }
+
+        Console(file=self.stream, width=120).print(
+            RichProgressDisplay(self.result)
+        )
+        output = self.stream.getvalue()
+
+        self.assertIn("1/3 テスト完了", output)
+        self.assertIn("残り 2", output)
+        self.assertIn(self.result.current_test, output)
+        self.assertIn("ETA: 4.0秒", output)
+
+    # 未完了テストが残る場合に中断状態を表示する
+    def test_report_shows_incomplete_status_when_tests_remain(self):
+        self.result.testsRun = 1
+        self.result.completed = 1
+        self.result.started_at = time.perf_counter()
+        self.result.durations = [("tests.test_one", 0.1)]
+
+        self.result._render_report(CaptureConsole, CaptureTable)
+
+        console = CaptureConsole.instances[-1]
+
+        self.assertEqual(
+            console.output[2],
+            "[bold yellow]中断・途中終了[/bold yellow]",
+        )
