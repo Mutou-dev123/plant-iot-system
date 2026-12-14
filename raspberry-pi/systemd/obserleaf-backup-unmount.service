@@ -9,4 +9,3 @@ EnvironmentFile=/etc/obserleaf/django.env
 ExecStart=/usr/local/libexec/obserleaf-backup-unmount
 TimeoutStartSec=45s
 ExecStopPost=/usr/local/libexec/obserleaf-backup-record-result unmount
-
