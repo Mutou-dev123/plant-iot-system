@@ -2,6 +2,8 @@ import json
 import os
 import subprocess
 from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -64,3 +66,46 @@ def get_usb_status():
         return BackupUsbStatus("マウント済み", free_bytes=int(mount["avail"]))
     except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
         return BackupUsbStatus("状態を取得できません")
+
+BACKUP_RESULT_DIR = Path("/var/lib/obserleaf/backup-results")
+BACKUP_RESULT_FILES = {
+    "backup": "backup.json",
+    "unmount": "unmount.json",
+}
+
+
+@dataclass(frozen=True)
+class BackOperationResult:
+    label: str
+    finished_at: datetime | None = None
+
+
+# サービスが記憶した前回の結果と終了時刻を読み込む。
+def get_operation_result(operation):
+    path = BACKUP_RESULT_DIR / BACKUP_RESULT_FILES[operation]
+    try:
+        result = json.loads(path.read_text(encoding="utf-8"))
+        finished_at = datetime.fromisoformat(result["finished_at"])
+        service_result = result["service_result"]
+        if finished_at.utcoffset() is None:
+            raise ValueError("終了時刻にタイムゾーンがありません。")
+        if not isinstance(service_result, str) or service_result in ("", "unknown"):
+            raise ValueError("サービスの終了結果を確認できていません。")
+    except FileNotFoundError:
+        return BackOperationResult("実行履歴なし")
+    except (OSError, KeyError, TypeError, ValueError):
+        return BackOperationResult("結果を取得できません")
+
+    if service_result == "success":
+        label = "成功"
+    elif (
+        operation == "unmount"
+        and service_result == "exit-code"
+        and result.get("exit_code") == "exited"
+        and result.get("exit_status") == "75"
+    ):
+        label = "バックアップ処理中のため取り外せませんでした"
+    else:
+        label = "失敗"
+
+    return BackOperationResult(label, finished_at)

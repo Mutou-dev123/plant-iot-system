@@ -1,11 +1,26 @@
 {% extends "admin/base_site.html" %}
 
+{% load tz %}
+
 {% block content %}
 
     <p>USB の状態：{{ usb_status.label }}</p>
+
     {% if usb_status.free_bytes != None %}
         <p>空き容量：{{ usb_status.free_bytes|filesizeformat }}</p>
     {% endif %}
+
+    <h2>前回の実行結果</h2>
+    <ul>
+        {% for operation_label, result in operation_results %}
+            <li>
+                {{ operation_label }}：{{ result.label }}
+                {% if result.finished_at %}
+                    （{{ result.finished_at|localtime|date:"y/m/d H:i:s" }}）
+                {% endif %}
+            </li>
+        {% endfor %}
+    </ul>
 
     <p><a href="{% url 'admin:index' %}">管理メニューに戻る</a></p>
 {% endblock %}
