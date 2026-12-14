@@ -2,10 +2,11 @@
 # 確認すること
 # - バックアップ中は取り外し処理がロック競合で終了する。
 
+import importlib.util
 import os
 import runpy
+import unittest
 from contextlib import redirect_stderr
-from fcntl import LOCK_EX, LOCK_NB, flock
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,12 +16,19 @@ from unittest.mock import patch
 from django.core.management import call_command
 from django.test import SimpleTestCase
 
-from dashboard.management.commands import backup_data
+HAS_FCNTL = importlib.util.find_spec("fcntl") is not None
 
-
+@unittest.skipUnless(
+    HAS_FCNTL,
+    "fcntl を使うバックアップロックテストは fcntl 対応環境でのみじっこうする",
+)
 class BackupLockTests(SimpleTestCase):
 
     def test_unmount_does_not_run_during_backup(self):
+        from fcntl import LOCK_EX, LOCK_NB, flock
+
+        from dashboard.management.commands import backup_data
+        
         raspberry_pi_dir = Path(__file__).resolve().parents[3]
         unmount_script = raspberry_pi_dir / "systemd" / "obserleaf-backup-unmount.py"
         unmount_main = runpy.run_path(str(unmount_script))["main"]
