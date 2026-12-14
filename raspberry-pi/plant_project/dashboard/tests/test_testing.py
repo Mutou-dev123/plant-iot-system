@@ -374,3 +374,42 @@ class RichDiscoverRunnerTests(unittest.TestCase):
         self.assertEqual(result.progress_counts["failed"], 1)
         self.assertEqual(result.progress_counts["skipped"], 1)
         self.assertFalse(result.wasSuccessful())
+
+    # 標準ランナーでも失敗を失敗結果として返す
+    def test_fallback_runner_preserves_failure_result(self):
+        from contextlib import redirect_stderr
+
+        from dashboard.testing.runner import RichDiscoverRunner
+
+        # StandardFallbackSuite：標準ランナーの判定確認用テスト
+        class StandardFallbackSuite(unittest.TestCase):
+            # 成功するテスト
+            def test_success(self):
+                pass
+
+            # 失敗するテスト
+            def test_failure(self):
+                self.fail("標準ランナーの判定確認用")
+
+            # スキップするテスト
+            @unittest.skip("標準ランナーの判定確認用")
+            def test_skipped(self):
+                pass
+
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(
+            StandardFallbackSuite
+        )
+        runner = RichDiscoverRunner(verbosity=0)
+
+        with (
+            redirect_stderr(io.StringIO()),
+            patch.object(runner, "_can_use_rich", return_value=False),
+        ):
+            result = runner.run_suite(suite)
+
+        self.assertIsInstance(result, unittest.TextTestResult)
+        self.assertNotIsInstance(result, RichTestResult)
+        self.assertEqual(result.testsRun, 3)
+        self.assertEqual(len(result.failures), 1)
+        self.assertEqual(len(result.skipped), 1)
+        self.assertFalse(result.wasSuccessful())
