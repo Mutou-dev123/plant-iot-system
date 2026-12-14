@@ -383,6 +383,39 @@ class RichDiscoverRunnerTests(unittest.TestCase):
         self.assertNotIn("FAILED", output_text)
         self.assertIn("統合確認用の失敗", output_text)
 
+    # Rich ランナーが成功時の標準サマリーを出さないことを確認する
+    def test_run_suite_omits_success_summary(self):
+        from dashboard.testing.runner import RichDiscoverRunner
+
+        # SuccessSuite：標準サマリー抑制確認用テスト
+        class SuccessSuite(unittest.TestCase):
+            # 成功するテスト
+            def test_success(self):
+                pass
+
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(SuccessSuite)
+        runner = RichDiscoverRunner(verbosity=0)
+        output = io.StringIO()
+
+        with (
+            patch.object(
+                runner,
+                "get_test_runner_kwargs",
+                return_value={"stream": output, "verbosity": 0},
+            ),
+            patch.object(runner, "_can_use_rich", return_value=True),
+            patch.object(RichTestResult, "_start_live"),
+            patch.object(RichTestResult, "_print_report"),
+        ):
+            result = runner.run_suite(suite)
+
+        self.assertEqual(result.testsRun, 1)
+        self.assertTrue(result.wasSuccessful())
+
+        output_text = output.getvalue()
+        self.assertNotIn("Ran 1 test", output_text)
+        self.assertNotIn("OK", output_text)
+
     # 標準ランナーでも失敗を失敗結果として返す
     def test_fallback_runner_preserves_failure_result(self):
         from contextlib import redirect_stderr
