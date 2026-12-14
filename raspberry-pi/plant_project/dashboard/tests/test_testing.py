@@ -441,9 +441,10 @@ class RichDiscoverRunnerTests(unittest.TestCase):
             StandardFallbackSuite
         )
         runner = RichDiscoverRunner(verbosity=0)
+        output = io.StringIO()
 
         with (
-            redirect_stderr(io.StringIO()),
+            redirect_stderr(output),
             patch.object(runner, "_can_use_rich", return_value=False),
         ):
             result = runner.run_suite(suite)
@@ -454,3 +455,7 @@ class RichDiscoverRunnerTests(unittest.TestCase):
         self.assertEqual(len(result.failures), 1)
         self.assertEqual(len(result.skipped), 1)
         self.assertFalse(result.wasSuccessful())
+
+        output_text = output.getvalue()
+        self.assertIn("Ran 3 tests", output_text)
+        self.assertIn("FAILED", output_text)
