@@ -336,8 +336,6 @@ class RichDiscoverRunnerTests(unittest.TestCase):
 
     # Rich ランナーで混在スイートの件数と終了判定を確認する
     def test_run_suite_reports_mixed_results(self):
-        from contextlib import redirect_stderr
-
         from dashboard.testing.runner import RichDiscoverRunner
 
         # MixedSuite；統合確認用の成功・失敗・スキップテスト
@@ -357,9 +355,14 @@ class RichDiscoverRunnerTests(unittest.TestCase):
 
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(MixedSuite)
         runner = RichDiscoverRunner(verbosity=0)
+        output = io.StringIO()
 
         with(
-            redirect_stderr(io.StringIO()),
+            patch.object(
+                runner,
+                "get_test_runner_kwargs",
+                return_value={"stream": output, "verbosity": 0},
+            ),
             patch.object(runner, "_can_use_rich", return_value=True),
             patch.object(RichTestResult, "_start_live"),
             patch.object(RichTestResult, "_print_report"),
@@ -374,6 +377,11 @@ class RichDiscoverRunnerTests(unittest.TestCase):
         self.assertEqual(result.progress_counts["failed"], 1)
         self.assertEqual(result.progress_counts["skipped"], 1)
         self.assertFalse(result.wasSuccessful())
+
+        output_text = output.getvalue()
+        self.assertNotIn("Ran 3 tests", output_text)
+        self.assertNotIn("FAILED", output_text)
+        self.assertIn("統合確認用の失敗", output_text)
 
     # 標準ランナーでも失敗を失敗結果として返す
     def test_fallback_runner_preserves_failure_result(self):
