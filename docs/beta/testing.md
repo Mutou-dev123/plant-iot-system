@@ -43,6 +43,17 @@ DJANGO_SECRET_KEY=local-test-only python manage.py test dashboard.tests
 DJANGO_SECRET_KEY=local-test-only python manage.py test dashboard.tests.test_models --verbosity 2
 ```
 
+### 2.4 テスト結果の表示
+
+対話型端末では、テスト実行中に進捗、完了数、成功・失敗・スキップ数、残数、現在のテスト名、経過時間、残り時間の目安を表示する。実行終了後は、実行数、成功率、総時間、平均時間、カテゴリ別集計、実行時間 TOP5 を表示する。
+
+Rich を利用できない環境、CI、非対話端末、並列実行時は Django 標準の表示に切り替わる。Rich 表示を手動で無効にする場合は、次の環境変数を指定する。
+
+```bash
+OBSERLEAF_RICH_TEST_RUNNER=0 DJANGO_SECRET_KEY=local-test-only \
+python manage.py test
+```
+
 
 ## 3. テスト構成
 
@@ -58,6 +69,7 @@ DJANGO_SECRET_KEY=local-test-only python manage.py test dashboard.tests.test_mod
 | デバイスフォーム | `test_forms.py` | アーカイブ済みの植物を選択肢から除外すること、計測間隔の変更時に設定バージョンを加算すること、設定項目に変更がない場合に同じバージョンを維持すること |
 | ビュー（画面） | `test_views.py` | 育成植物のアーカイブと復元、デバイスとの紐づけの解除、既存のセンサーログの保持、POSTメソッドの制約 |
 | 管理コマンド | `test_commands.py` | 日別集計処理の成功、失敗の記録、次回実行時の再試行 |
+| テスト結果の表示 | `test_testing.py` | ランナーの結果集計・レポート表示・進捗表示 |
 
 ### 3.2 テストの追加先
 

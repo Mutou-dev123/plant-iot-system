@@ -160,3 +160,6 @@ LOGGING = {
 
 # すべてのモデルのIDをBigAutoFieldにする
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# テストランナーの指定
+TEST_RUNNER = "dashboard.testing.runner.RichDiscoverRunner"
