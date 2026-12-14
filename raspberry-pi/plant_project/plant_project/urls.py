@@ -25,7 +25,7 @@ urlpatterns = [
     path(
         'admin/backup/run/',
         admin.site.admin_view(backup_run),
-        name="admin/backup_run",
+        name="admin_backup_run",
     ),
     path(
         'admin/backup/unmount/',

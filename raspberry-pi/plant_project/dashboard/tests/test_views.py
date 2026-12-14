@@ -276,3 +276,80 @@ class BackupPageTests(TestCase):
 
         self.assertEqual(response.status_code, 403)
         get_usb_status.assert_not_called()
+
+
+class BackupActionTests(TestCase):
+    actions = (
+        ("admin_backup_run", "obserleaf-backup.service"),
+        ("admin_backup_unmount", "obserleaf-backup-unmount.service"),
+    )
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.superuser = get_user_model().objects.create_superuser(
+            username="backup-action-admin",
+        )
+        cls.staff = get_user_model().objects.create_user(
+            username="backup-action-staff",
+            is_staff=True,
+        )
+
+    # GET と CSRF トークンなしの POST ではユニットを起動しない。
+    def test_backup_actions_require_post_and_csrf(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.superuser)
+
+        with patch("dashboard.admin.backup.subprocess.run") as run:
+            for url_name, _ in self.actions:
+                with self.subTest(url_name=url_name):
+                    url = reverse(url_name)
+                    self.assertEqual(client.get(url).status_code, 405)
+                    self.assertEqual(client.post(url).status_code, 403)
+
+        run.assert_not_called()
+
+    # 一般スタッフの POST ではユニットを起動しない。
+    def test_backup_actions_require_superuser(self):
+        self.client.force_login(self.staff)
+
+        with patch("dashboard.admin.backup.subprocess.run") as run:
+            for url_name, _ in self.actions:
+                with self.subTest(url_name=url_name):
+                    response = self.client.post(reverse(url_name))
+                    self.assertEqual(response.status_code, 403)
+
+        run.assert_not_called()
+
+    # CSRF トークン付きの POST で、操作に対応したユニットだけを起動する。
+    def test_backup_actions_start_fixed_units(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.superuser)
+
+        with patch(
+            "dashboard.admin.backup.get_usb_status",
+            return_value=BackupUsbStatus("未設定"),
+        ):
+            page = client.get(reverse("admin_backup"))
+
+        token = client.cookies["csrftoken"].value
+        for url_name, unit in self.actions:
+            with self.subTest(url_name=url_name):
+                url = reverse(url_name)
+                self.assertContains(page, f'action="{url}"')
+
+                with patch("dashboard.admin.backup.subprocess.run") as run:
+                    response = client.post(
+                        url,
+                        {"csrfmiddlewaretoken": token, "unit": "obserleaf.service"},
+                    )
+
+                self.assertRedirects(
+                    response,
+                    reverse("admin_backup"),
+                    fetch_redirect_response=False,
+                )
+                run.assert_called_once_with(
+                    ["/usr/bin/systemctl", "--no-block", "--no-ask-password", "start", unit],
+                    check=True,
+                    timeout=5,
+                )
