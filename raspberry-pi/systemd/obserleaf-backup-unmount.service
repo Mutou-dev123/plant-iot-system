@@ -1,0 +1,11 @@
+
+[Unit]
+Description=ObserLeaf backup USB unmount
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=/etc/obserleaf/django.env
+ExecStart=/usr/local/libexec/obserleaf-backup-unmount
+TimeoutStartSec=45s
+ExecStopPost=/usr/local/libexec/obserleaf-backup-record-result unmount

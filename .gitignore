@@ -11,3 +11,6 @@ staticfiles/
 
 __pycache__/
 *.pyc
+
+/raspberry-pi/plant_project/backups/
+/raspberry-pi/plant_project/.backup-data.lock

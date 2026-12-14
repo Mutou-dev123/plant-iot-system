@@ -4,6 +4,17 @@
 
 ここでは、ObserLeaf（β版）の環境構築手順と、日常的な運用操作についてまとめている。
 
+<!-- omit from toc -->
+## 目次
+
+- [1. 概要](#1-概要)
+- [2. 必要なもの](#2-必要なもの)
+- [3. サーバー側セットアップ（Raspberry Pi 5）](#3-サーバー側セットアップraspberry-pi-5)
+- [4. ESP32側セットアップ](#4-esp32側セットアップ)
+- [5. 疎通確認](#5-疎通確認)
+- [6. 運用](#6-運用)
+- [7. 関連ドキュメント](#7-関連ドキュメント)
+
 
 ## 1. 概要
 
@@ -255,7 +266,156 @@ ESP32を開発用PCにUSB接続し、PlatformIOからビルドと書き込み（
 
 ### 6.4 バックアップ
 
-計測データは、データベースファイル `sensor_data.db`（プロジェクトフォルダ直下）に保存されている。定期的にこのファイルを別の場所へコピーすることで、バックアップとなる。コピーは、サービス停止中に行うことが望ましい。
+`backup_data` コマンドで、データベース `sensor_data.db` と Django の運用設定 `django.env` を同じフォルダに保存する。データベースは SQLite のバックアップ機能でコピーするため、サービスを停止する必要はない。コピー先のデータベースは、整合性チェックに通ったものだけを保存する。
+
+#### バックアップ用サービスの登録
+
+[配布用ファイル](../../raspberry-pi/systemd/)を Raspberry Pi に配置する。
+配布例は、Web の実行ユーザを `pi`、リポジトリを `/home/pi/plant-iot-system`、
+仮想環境をその直下の `venv` としている。構成が異なる場合は、配布用ファイルの
+作業用コピーを用意し、`obserleaf-backup.service` の `User=`、`WorkingDirectory=`、
+`ExecStart=` の Python のパスと、`49-obserleaf-backup.rules` の
+`subject.user` を、3.7節で登録した `obserleaf.service` の構成に合わせる。
+取り外し用ユニットは `User=root` で実行する。Web の実行ユーザには、
+バックアップ用と取り外し用の2ユニットの `start` だけを polkit で許可する。
+
+リポジトリのルートで次を実行する。配布用ファイルを作業用コピーで調整した場合は、
+`backup_files` にそのディレクトリを指定する。
+
+```bash
+backup_files=raspberry-pi/systemd
+
+sudo install -d -o root -g root -m 0755 /usr/local/libexec
+sudo install -o root -g root -m 0755 \
+    "$backup_files/obserleaf-backup-unmount.py" \
+    /usr/local/libexec/obserleaf-backup-unmount
+sudo install -o root -g root -m 0755 \
+    "$backup_files/obserleaf-backup-record-result.py" \
+    /usr/local/libexec/obserleaf-backup-record-result
+
+sudo install -o root -g root -m 0644 \
+    "$backup_files/obserleaf-backup.service" \
+    "$backup_files/obserleaf-backup-unmount.service" \
+    /etc/systemd/system/
+sudo install -o root -g root -m 0644 \
+    "$backup_files/obserleaf-backup.conf" \
+    /etc/tmpfiles.d/obserleaf-backup.conf
+sudo install -o root -g root -m 0644 \
+    "$backup_files/49-obserleaf-backup.rules" \
+    /etc/polkit-1/rules.d/49-obserleaf-backup.rules
+
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/obserleaf-backup.conf
+sudo systemd-analyze verify \
+    /etc/systemd/system/obserleaf-backup.service \
+    /etc/systemd/system/obserleaf-backup-unmount.service
+```
+
+検証でエラーがなければ、systemd に設定を読み込ませる。
+
+```bash
+sudo systemctl daemon-reload
+systemctl show obserleaf-backup.service obserleaf-backup-unmount.service \
+    -p Id -p LoadState
+```
+
+両方の `LoadState` が `loaded` であることを確認する。CLI からバックアップする場合も、
+先にこの手順で共通ロックファイルを作成しておく。
+
+#### 実行の準備
+
+`Obserleaf` を実行する一般ユーザで仮想環境を有効にし、`manage.py` があるディレクトリに移動する。次の関数をターミナルに入力する。`EnvironmentFile=` は Django の起動設定を読み込み、`LoadCredential=` はバックアップ対象の設定ファイルを実行時に渡す。元の `/etc/obserleaf/django.env` の権限は `0600` のままでよい。
+
+```bash
+obserleaf_backup() {
+    sudo systemd-run --wait --pty --collect \
+        --uid="$(id -un)" \
+        --working-directory="$PWD" \
+        --property=EnvironmentFile=/etc/obserleaf/django.env \
+        --property=LoadCredential=django.env:/etc/obserleaf/django.env \
+        "$(command -v python)" manage.py backup_data "$@"
+}
+```
+
+#### プロジェクト内に保存する
+
+```bash
+obserleaf_backup
+```
+
+保存先を省略すると、`manage.py` と同じ階層の `backups/` に保存する。既定では保存先ごとに10世代を残す。保持する世代数を変更する場合は、`--keep` に1以上の整数を指定する。
+
+```bash
+obserleaf_backup --keep 3
+```
+
+#### USBメモリを設定する
+
+USBメモリを接続してマウントし、次のコマンドで対象の UUID とマウント先を確認する。
+
+```bash
+lsblk -o NAME,TRAN,FSTYPE,UUID,MOUNTPOINTS
+```
+
+`sudoedit /etc/obserleaf/django.env` で次の設定を追加する。UUID とマウント先は、
+`lsblk` で確認した実際の値に置き換える。
+
+```dotenv
+OBSERLEAF_BACKUP_USB_UUID=<対象USBのUUID>
+OBSERLEAF_BACKUP_USB_MOUNT=/mnt/obserleaf-backup
+```
+
+マウント先には、Web の実行ユーザが付け替えられない場所にある実際の絶対パスを指定する。
+USB は、`obserleaf` の実行ユーザが書き込めて、作成するバックアップフォルダへのアクセスを
+そのユーザだけに制限できる状態でマウントする。環境ファイルを変更したら、
+`sudo systemctl restart obserleaf.service` で Web 側に反映する。
+
+#### USBメモリに保存する
+
+1. スーパーユーザで管理画面にログインし、「バックアップ」を開く。
+2. USB の状態が「マウント済み」であることと、空き容量を確認する。
+3. 「バックアップを実行」を押す。
+4. ページを更新し、「前回の実行結果」のバックアップ欄で、今回の完了時刻と「成功」を確認する。
+
+「実行を受け付けました」は、サービスの起動依頼が受理された時点で表示される。
+結果が「失敗」の場合は、`sudo journalctl -u obserleaf-backup.service -n 40 --no-pager`
+で直近のログを確認する。
+
+CLI から実行する場合は、`--to` に実際のマウント先を指定する。
+マウント先と UUID が一致しない場合、コマンドは保存せずに終了する。
+
+```bash
+obserleaf_backup --to /mnt/obserleaf-backup
+```
+
+バックアップには `sensor_data.db` と `django.env` が保存される。
+`django.env` には秘密鍵が含まれるため、バックアップフォルダはリポジトリに含めない。
+
+#### USBメモリを取り外す
+
+バックアップの完了後、管理画面で「USB を取り外す」を押す。ページを更新し、
+「前回の実行結果」の USB の取り外し欄で、今回の完了時刻と「成功」を確認してから
+USB メモリを抜く。バックアップ処理中と表示された場合は、完了を待って再実行する。
+
+端末から取り外す場合も、共通ロックを取得する取り外しサービスを使う。
+次のコマンドが正常に終了したことを確認してから、USB メモリを抜く。
+
+```bash
+sudo systemctl start obserleaf-backup-unmount.service
+```
+
+取り外しに失敗した場合は、USB 内のファイルやディレクトリを開いているアプリや端末が
+ないか確認する。直近のログは
+`sudo journalctl -u obserleaf-backup-unmount.service -n 40 --no-pager` で確認できる。
+
+#### バックアップから復元する
+
+最初に検証環境で復元を行う。`sensor_data.db` と `django.env` は、同じバックアップ世代のファイルを使う。
+
+1. 復元先の `obserleaf.service` を停止する。集計など、同じデータベースに書き込む処理が稼働している場合は、それらも停止する。
+2. 復元先にある `sensor_data.db` と `/etc/obserleaf/django.env` を退避する。`sensor_data.db-wal`、`sensor_data.db-shm`、`sensor_data.db-journal` が残っている場合は、既存のデータベースと一緒に退避する。
+3. バックアップの `sensor_data.db` を `manage.py` と同じディレクトリにコピーし、サービスの実行ユーザが読み書きできるようにする。バックアップの `django.env` は `/etc/obserleaf/django.env` に配置し、所有者を `root:root`、権限を `0600` にする。
+4. 検証環境の接続先に合わせて `DJANGO_ALLOWED_HOSTS` を確認する。3.3節の `obserleaf_manage check` を実行し、エラーがなければサービスを起動する。
+5. 管理画面でセンサーログの件数とデバイス設定を確認する。起動やデータの確認に失敗した場合は、サービスを停止し、手順2で退避したファイルに戻す。
 
 ESP32の `config.h` は、環境を再構築できるよう別途控えを保管しておく。
 

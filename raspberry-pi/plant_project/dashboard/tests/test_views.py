@@ -4,6 +4,7 @@
 # - 復元時のデバイスの割当と、アーカイブ・復元のHTTPメソッド
 
 from datetime import timedelta
+from unittest.mock import patch
 from urllib.parse import urlencode
 
 from django.contrib.auth import get_user_model
@@ -12,6 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from dashboard.models import Device, Plant, SensorLog
+from ..services.backup_service import BackupUsbStatus
 
 
 class PlantArchiveTests(TestCase):
@@ -227,3 +229,122 @@ class WebAuthenticationTests(TestCase):
             self.assertFalse(plant.is_archived)
         with self.subTest(operation="device_delete"):
             self.assertTrue(Device.objects.filter(pk=device.pk).exists())
+
+
+class BackupPageTests(TestCase):
+
+    # USB の状態を差し替え、表示と空き容量の有無を確認する。
+    def test_backup_page_shows_usb_status(self):
+        user = get_user_model().objects.create_superuser(username="backup-admin")
+        self.client.force_login(user)
+
+        statuses = [
+            BackupUsbStatus("未設定"),
+            BackupUsbStatus("未接続"),
+            BackupUsbStatus("接続済み・未マウント"),
+            BackupUsbStatus("マウント済み", free_bytes=1024),
+            BackupUsbStatus("マウント済み", free_bytes=0),
+            BackupUsbStatus("状態を取得できません"),
+        ]
+
+        for status in statuses:
+            with self.subTest(status=status):
+                with patch("dashboard.admin.backup.get_usb_status", return_value=status):
+                    response = self.client.get(reverse("admin_backup"))
+
+                self.assertContains(response, f"USB の状態：{status.label}")
+                if status.free_bytes is None:
+                    self.assertNotContains(response, "空き容量：")
+                else:
+                    self.assertContains(response, "空き容量：")
+
+    # 一般スタッフはバックアップ画面を開けない。
+    def test_backup_page_requires_superuser(self):
+        user = get_user_model().objects.create_user(
+            username="backup-staff",
+            is_staff=True,
+        )
+        self.client.force_login(user)
+
+        with patch("dashboard.admin.backup.get_usb_status") as get_usb_status:
+            response = self.client.get(reverse("admin_backup"))
+
+        self.assertEqual(response.status_code, 403)
+        get_usb_status.assert_not_called()
+
+
+class BackupActionTests(TestCase):
+    actions = (
+        ("admin_backup_run", "obserleaf-backup.service"),
+        ("admin_backup_unmount", "obserleaf-backup-unmount.service"),
+    )
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.superuser = get_user_model().objects.create_superuser(
+            username="backup-action-admin",
+        )
+        cls.staff = get_user_model().objects.create_user(
+            username="backup-action-staff",
+            is_staff=True,
+        )
+
+    # GET と CSRF トークンなしの POST ではユニットを起動しない。
+    def test_backup_actions_require_post_and_csrf(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.superuser)
+
+        with patch("dashboard.admin.backup.subprocess.run") as run:
+            for url_name, _ in self.actions:
+                with self.subTest(url_name=url_name):
+                    url = reverse(url_name)
+                    self.assertEqual(client.get(url).status_code, 405)
+                    self.assertEqual(client.post(url).status_code, 403)
+
+        run.assert_not_called()
+
+    # 一般スタッフの POST ではユニットを起動しない。
+    def test_backup_actions_require_superuser(self):
+        self.client.force_login(self.staff)
+
+        with patch("dashboard.admin.backup.subprocess.run") as run:
+            for url_name, _ in self.actions:
+                with self.subTest(url_name=url_name):
+                    response = self.client.post(reverse(url_name))
+                    self.assertEqual(response.status_code, 403)
+
+        run.assert_not_called()
+
+    # CSRF トークン付きの POST で、操作に対応したユニットだけを起動する。
+    def test_backup_actions_start_fixed_units(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.superuser)
+
+        with patch(
+            "dashboard.admin.backup.get_usb_status",
+            return_value=BackupUsbStatus("未設定"),
+        ):
+            page = client.get(reverse("admin_backup"))
+
+        token = client.cookies["csrftoken"].value
+        for url_name, unit in self.actions:
+            with self.subTest(url_name=url_name):
+                url = reverse(url_name)
+                self.assertContains(page, f'action="{url}"')
+
+                with patch("dashboard.admin.backup.subprocess.run") as run:
+                    response = client.post(
+                        url,
+                        {"csrfmiddlewaretoken": token, "unit": "obserleaf.service"},
+                    )
+
+                self.assertRedirects(
+                    response,
+                    reverse("admin_backup"),
+                    fetch_redirect_response=False,
+                )
+                run.assert_called_once_with(
+                    ["/usr/bin/systemctl", "--no-block", "--no-ask-password", "start", unit],
+                    check=True,
+                    timeout=5,
+                )
