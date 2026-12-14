@@ -6,8 +6,6 @@ import time
 import unittest
 from unittest.mock import MagicMock, patch
 
-from rich.console import Console
-
 from dashboard.testing.result import RichProgressDisplay, RichTestResult
 
 
@@ -164,23 +162,27 @@ class RichTestResultTests(unittest.TestCase):
 
         self.assertEqual(slow_table.rows[0][0], "tests.test_slow")
 
-    # 端末に Rich Live を開始し、出力をリダイレクトする
-    @patch("rich.live.Live")
-    @patch("rich.console.Console")
-    def test_start_live_starts_live_display(self, console_class, live_class):
-        self.result._start_live()
+    # Rich Live の生成と開始を確認する
+    def test_start_live_starts_live_display(self):
+        try:
+            import rich.console
+            import rich.live
+        except ImportError:
+            self.result._start_live()
+            self.assertIsNone(self.result.live)
+            return
+
+        with (
+            patch("rich.console.Console") as console_class,
+            patch("rich.live.Live") as live_class,
+        ):
+            self.result._start_live()
 
         console_class.assert_called_once_with(file=self.stream)
         live_class.assert_called_once()
         live_class.return_value.start.assert_called_once()
-        self.assertEqual(
-            live_class.call_args.kwargs["redirect_stdout"],
-            True,
-        )
-        self.assertEqual(
-            live_class.call_args.kwargs["redirect_stderr"],
-            True,
-        )
+        self.assertTrue(live_class.call_args.kwargs["redirect_stdout"])
+        self.assertTrue(live_class.call_args.kwargs["redirect_stderr"])
         self.assertIs(self.result.live, live_class.return_value)
 
     # テスト終了時に Live を止めて終了後レポートを出す
@@ -197,6 +199,11 @@ class RichTestResultTests(unittest.TestCase):
 
     # Live 表示に現在のテスト・残数・時間を含める
     def test_progress_display_shows_current_test_and_eta(self):
+        try:
+            from rich.console import Console
+        except ImportError:
+            self.skipTest("Rich がインストールされていない")
+
         self.result.total_count = 3
         self.result.started_at = time.perf_counter() - 4
         self.result.completed = 1
@@ -233,3 +240,96 @@ class RichTestResultTests(unittest.TestCase):
             console.output[2],
             "[bold yellow]中断・途中終了[/bold yellow]",
         )
+
+
+# Rich のフォールバック条件を検証する
+class RichDiscoverRunnerTests(unittest.TestCase):
+
+    # Rich 表示が無効化されている場合に標準表示へ戻す
+    @patch.dict(
+        "os.environ",
+        {"OBSERLEAF_RICH_TEST_RUNNER": "0"},
+    )
+    def test_disabled_by_environment(self):
+        from dashboard.testing.runner import RichDiscoverRunner
+
+        runner = RichDiscoverRunner()
+
+        self.assertFalse(runner._can_use_rich())
+
+    # CI 環境では標準表示へ戻す
+    @patch.dict(
+        "os.environ",
+        {
+            "CI": "1",
+            "OBSERLEAF_RICH_TEST_RUNNER": "1",
+        },
+    )
+    def test_disabled_in_ci(self):
+        from dashboard.testing.runner import RichDiscoverRunner
+
+        runner = RichDiscoverRunner()
+
+        self.assertFalse(runner._can_use_rich())
+
+    # 並列実行では標準表示へ戻す
+    def test_disabled_for_parallel_execution(self):
+        from dashboard.testing.runner import RichDiscoverRunner
+
+        runner = RichDiscoverRunner(parallel=2)
+
+        self.assertFalse(runner._can_use_rich())
+
+    # 非対話端末では標準表示へ戻す
+    @patch.dict(
+        "os.environ",
+        {"OBSERLEAF_RICH_TEST_RUNNER": "1"},
+        clear=True,
+    )
+    def test_disabled_for_non_interactive_terminal(self):
+        from dashboard.testing.runner import RichDiscoverRunner
+
+        stdout = MagicMock()
+        stdout.isatty.return_value = False
+        stderr = MagicMock()
+        stderr.isatty.return_value = True
+
+        with (
+            patch("dashboard.testing.runner.sys.stdout", stdout),
+            patch("dashboard.testing.runner.sys.stderr", stderr),
+        ):
+            runner = RichDiscoverRunner()
+
+            self.assertFalse(runner._can_use_rich())
+
+    # Rich を import できない場合は標準表示へ戻す
+    @patch.dict(
+        "os.environ",
+        {"OBSERLEAF_RICH_TEST_RUNNER": "1"},
+        clear=True,
+    )
+    def test_disabled_when_rich_is_missing(self):
+        import builtins
+
+        from dashboard.testing.runner import RichDiscoverRunner
+
+        original_import = builtins.__import__
+
+        def import_without_rich(name, *args, **kwargs):
+            if name == "rich":
+                raise ImportError("Rich はテスト内で無効化している")
+            return original_import(name, *args, **kwargs)
+
+        stdout = MagicMock()
+        stdout.isatty.return_value = True
+        stderr = MagicMock()
+        stderr.isatty.return_value = True
+
+        with (
+            patch("dashboard.testing.runner.sys.stdout", stdout),
+            patch("dashboard.testing.runner.sys.stderr", stderr),
+            patch("builtins.__import__", side_effect=import_without_rich),
+        ):
+            runner = RichDiscoverRunner()
+
+            self.assertFalse(runner._can_use_rich())
