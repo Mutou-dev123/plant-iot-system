@@ -458,3 +458,46 @@
         grid-template-columns: 1fr;
     }
 }
+
+/* ==============================
+    光量達成度ゲージ用
+============================== */
+.light-progress {
+    padding: 18px 0;
+    border-bottom: 1px solid var(--color-border);
+}
+
+.light-progress__heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+}
+
+.light-progress__title {
+    margin: 0;
+    color: var(--color-brand);
+    font-size: 1rem;
+}
+
+.light-progress__track {
+    height: 12px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--color-border);
+}
+
+.light-progress__bar {
+    display: block;
+    height: 100%;
+    height: 12px;
+    accent-color: #2f6b3c;
+}
+
+.light-progress__rate,
+.light-progress__message {
+    margin: 8px 0 0;
+    color: var(--color-text);
+    font-size: 0.9rem;
+}
