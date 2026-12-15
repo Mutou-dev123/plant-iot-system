@@ -12,6 +12,7 @@ CATEGORY_MAP = {
     "test_forms": "フォーム",
     "test_commands": "コマンド",
 }
+REPORT_WIDTH = 110
 
 
 # RichProgressDisplay：テスト結果から進捗表示を組み立てる
@@ -30,7 +31,7 @@ class RichProgressDisplay:
         total = result.total_count
         completed = result.completed
         remaining = max(total - completed, 0)
-        bar_width = 24
+        bar_width = 32
         progress_rate = completed / total if total else 0
         filled_width = int(progress_rate * bar_width)
         progress_bar = "█" * filled_width + "░" * (
@@ -64,7 +65,12 @@ class RichProgressDisplay:
             Text(f"現在: {result.current_test}"),
             Text(f"経過: {elapsed:.1f}秒  ETA: {eta_text}"),
         )
-        yield Panel(lines, title="テスト進捗")
+        panel_width = min(REPORT_WIDTH, options.max_width)
+        yield Panel(
+            lines,
+            title="テスト進捗",
+            width=panel_width,
+        )
 
 
 # RichTestResult：テスト結果・所要時間・カテゴリ別件数を記録する
@@ -103,6 +109,7 @@ class RichTestResult(unittest.TextTestResult):
             "failed": 0,
             "skipped": 0,
         }
+        self.interrupted_count = 0
 
     # テストスイート全体の計測と Live 表示を開始する
     def startTestRun(self):
@@ -132,8 +139,12 @@ class RichTestResult(unittest.TextTestResult):
     def startTest(self, test):
         self.test_started_at = time.perf_counter()
         self.current_test = test.id()
-        self.outcomes[test.id()] = "成功"
         super().startTest(test)
+
+    # 正常終了したテストを成功として記録する
+    def addSuccess(self, test):
+        self.outcomes[test.id()] = "成功"
+        super().addSuccess(test)
 
     # 失敗したテストを集計対象として記録する
     def addFailure(self, test, err):
@@ -171,7 +182,13 @@ class RichTestResult(unittest.TextTestResult):
         elapsed = time.perf_counter() - self.test_started_at
         module_name = test.__class__.__module__.rsplit(".", 1)[-1]
         category = self._get_category(module_name)
-        outcome = self.outcomes.get(test.id(), "成功")
+        outcome = self.outcomes.get(test.id())
+        if outcome is None:
+            self.interrupted_count += 1
+            self.current_test = f"中断: {test.id()}"
+            self.test_started_at = None
+            super().stopTest(test)
+            return
 
         self.durations.append((test.id(), elapsed))
         self.categories[category]["実行"] += 1
@@ -233,8 +250,12 @@ class RichTestResult(unittest.TextTestResult):
             + len(self.unexpectedSuccesses)
         )
         skipped = len(self.skipped) + len(self.expectedFailures)
-        succeeded = max(self.testsRun - failed - skipped, 0)
-        denominator = self.testsRun - skipped
+        interrupted = self.interrupted_count
+        succeeded = max(
+            self.testsRun - failed - skipped - interrupted, 
+            0,
+        )
+        denominator = self.testsRun - skipped - interrupted
         success_rate = succeeded / denominator * 100 if denominator else 0
         elapsed = (
             time.perf_counter() - self.started_at
@@ -242,15 +263,16 @@ class RichTestResult(unittest.TextTestResult):
             else 0
         )
         average_duration = (
-            sum(duration for _, duration in self.durations) / self.testsRun
-            if self.testsRun
+            sum(duration for _, duration in self.durations) / len(self.durations)
+            if self.durations
             else 0
         )
 
         console = Console(file=self.stream)
+        table_width = min(REPORT_WIDTH, console.width)
         console.print(
             f"\n[bold]テスト結果[/bold]  "
-            f"実行 {self.testsRun}/{self.total_count}  "
+            f"実行 {self.completed}/{self.total_count}  "
             f"成功 {succeeded} 失敗 {failed} スキップ {skipped}"
         )
         console.print(
@@ -284,7 +306,11 @@ class RichTestResult(unittest.TextTestResult):
             )
         console.print(category_table)
 
-        slow_table = Table(title="実行時間 TOP5")
+        slow_table = Table(
+            title="実行時間 TOP5",
+            width=table_width,
+            expand=True,
+        )
         slow_table.add_column("テスト")
         slow_table.add_column("時間", justify="right")
 

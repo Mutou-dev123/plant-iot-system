@@ -36,9 +36,6 @@ class SensorService:
         # JSON読み込み
         data = json.loads(request_body)
 
-        print("===== Receive =====")
-        print(data)
-
         # バリデーション
         ValidatorService.validate(data)
 

@@ -14,8 +14,10 @@ class CaptureTable:
     instances = []
 
     # 表のタイトルと行を保持する
-    def __init__(self, title):
+    def __init__(self, title, width=None, expand=False):
         self.title = title
+        self.width = width
+        self.expand = expand
         self.columns = []
         self.rows = []
         self.__class__.instances.append(self)
@@ -38,6 +40,7 @@ class CaptureConsole:
         self.file = file
         self.output = []
         self.__class__.instances.append(self)
+        self.width = 120
 
     # 出力内容を記録する
     def print(self, value):
@@ -93,6 +96,7 @@ class RichTestResultTests(unittest.TestCase):
             self.result.startTestRun()
 
         self.result.startTest(success_test)
+        self.result.addSuccess(success_test)
         self.result.stopTest(success_test)
 
         self.result.startTest(failure_test)
@@ -116,6 +120,35 @@ class RichTestResultTests(unittest.TestCase):
         self.assertEqual(
             self.result.categories["New Feature"]["スキップ"],
             1,
+        )
+
+    # KeyboardInterrupt で結果未登録のテストを成功扱いしない
+    def test_keyboard_interrupt_is_not_counted_as_success(self):
+        # InterruptedSampleCase：割り込み時の結果登録を確認するテストケース
+        class InterruptedSampleCase(unittest.TestCase):
+            # 成功結果を記録する前に割り込みを発生させる
+            def test_interrupted(self):
+                raise KeyboardInterrupt
+
+        self.result.total_count = 1
+        test = InterruptedSampleCase("test_interrupted")
+
+        with self.assertRaises(KeyboardInterrupt):
+            test.run(self.result)
+
+        self.assertEqual(self.result.testsRun, 1)
+        self.assertEqual(self.result.completed, 0)
+        self.assertEqual(self.result.interrupted_count, 1)
+        self.assertEqual(self.result.progress_counts["success"], 0)
+
+        self.result._render_report(CaptureConsole, CaptureTable)
+
+        console = CaptureConsole.instances[-1]
+        self.assertIn("実行 0/1", console.output[0])
+        self.assertIn("成功 0", console.output[0])
+        self.assertEqual(
+            console.output[2],
+            "[bold yellow]中断・途中終了[/bold yellow]",
         )
 
     # スキップを除いた実行数を成功率の分母にする
@@ -336,8 +369,6 @@ class RichDiscoverRunnerTests(unittest.TestCase):
 
     # Rich ランナーで混在スイートの件数と終了判定を確認する
     def test_run_suite_reports_mixed_results(self):
-        from contextlib import redirect_stderr
-
         from dashboard.testing.runner import RichDiscoverRunner
 
         # MixedSuite；統合確認用の成功・失敗・スキップテスト
@@ -357,9 +388,14 @@ class RichDiscoverRunnerTests(unittest.TestCase):
 
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(MixedSuite)
         runner = RichDiscoverRunner(verbosity=0)
+        output = io.StringIO()
 
         with(
-            redirect_stderr(io.StringIO()),
+            patch.object(
+                runner,
+                "get_test_runner_kwargs",
+                return_value={"stream": output, "verbosity": 0},
+            ),
             patch.object(runner, "_can_use_rich", return_value=True),
             patch.object(RichTestResult, "_start_live"),
             patch.object(RichTestResult, "_print_report"),
@@ -374,6 +410,44 @@ class RichDiscoverRunnerTests(unittest.TestCase):
         self.assertEqual(result.progress_counts["failed"], 1)
         self.assertEqual(result.progress_counts["skipped"], 1)
         self.assertFalse(result.wasSuccessful())
+
+        output_text = output.getvalue()
+        self.assertNotIn("Ran 3 tests", output_text)
+        self.assertNotIn("FAILED", output_text)
+        self.assertIn("統合確認用の失敗", output_text)
+
+    # Rich ランナーが成功時の標準サマリーを出さないことを確認する
+    def test_run_suite_omits_success_summary(self):
+        from dashboard.testing.runner import RichDiscoverRunner
+
+        # SuccessSuite：標準サマリー抑制確認用テスト
+        class SuccessSuite(unittest.TestCase):
+            # 成功するテスト
+            def test_success(self):
+                pass
+
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(SuccessSuite)
+        runner = RichDiscoverRunner(verbosity=0)
+        output = io.StringIO()
+
+        with (
+            patch.object(
+                runner,
+                "get_test_runner_kwargs",
+                return_value={"stream": output, "verbosity": 0},
+            ),
+            patch.object(runner, "_can_use_rich", return_value=True),
+            patch.object(RichTestResult, "_start_live"),
+            patch.object(RichTestResult, "_print_report"),
+        ):
+            result = runner.run_suite(suite)
+
+        self.assertEqual(result.testsRun, 1)
+        self.assertTrue(result.wasSuccessful())
+
+        output_text = output.getvalue()
+        self.assertNotIn("Ran 1 test", output_text)
+        self.assertNotIn("OK", output_text)
 
     # 標準ランナーでも失敗を失敗結果として返す
     def test_fallback_runner_preserves_failure_result(self):
@@ -400,9 +474,10 @@ class RichDiscoverRunnerTests(unittest.TestCase):
             StandardFallbackSuite
         )
         runner = RichDiscoverRunner(verbosity=0)
+        output = io.StringIO()
 
         with (
-            redirect_stderr(io.StringIO()),
+            redirect_stderr(output),
             patch.object(runner, "_can_use_rich", return_value=False),
         ):
             result = runner.run_suite(suite)
@@ -413,3 +488,7 @@ class RichDiscoverRunnerTests(unittest.TestCase):
         self.assertEqual(len(result.failures), 1)
         self.assertEqual(len(result.skipped), 1)
         self.assertFalse(result.wasSuccessful())
+
+        output_text = output.getvalue()
+        self.assertIn("Ran 3 tests", output_text)
+        self.assertIn("FAILED", output_text)

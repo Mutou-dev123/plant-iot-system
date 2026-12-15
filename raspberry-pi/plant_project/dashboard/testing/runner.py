@@ -2,7 +2,10 @@
 
 import os
 import sys
+import unittest
+import warnings
 from functools import partial
+from unittest.signals import registerResult
 
 from django.test.runner import DiscoverRunner
 
@@ -22,7 +25,7 @@ class RichDiscoverRunner(DiscoverRunner):
             RichTestResult,
             total_count=suite.countTestCases(),
         )
-        runner = self.test_runner(**runner_kwargs)
+        runner = RichTestRunner(**runner_kwargs)
 
         try:
             return runner.run(suite)
@@ -51,3 +54,35 @@ class RichDiscoverRunner(DiscoverRunner):
             return False
 
         return True
+
+
+# RichTestRunner：標準の末尾サマリーを省いてテストを実行する
+class RichTestRunner(unittest.TextTestRunner):
+    # RichTestResult の集計を保ちながらテストを実行する
+    def run(self, test):
+        result = self._makeResult()
+        registerResult(result)
+        result.failfast = self.failfast
+        result.buffer = self.buffer
+        result.tb_locals = self.tb_locals
+
+        with warnings.catch_warnings():
+            if self.warnings:
+                warnings.simplefilter(self.warnings)
+
+            start_test_run = getattr(result, "startTestRun", None)
+            if start_test_run is not None:
+                start_test_run()
+
+            try:
+                test(result)
+            finally:
+                stop_test_run = getattr(result, "stopTestRun", None)
+                if stop_test_run is not None:
+                    stop_test_run()
+
+        result.printErrors()
+        if self.durations is not None:
+            self._printDurations(result)
+
+        return result
