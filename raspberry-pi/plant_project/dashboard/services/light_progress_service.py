@@ -22,7 +22,7 @@ class LightProgressService:
         if today is None:
             today = timezone.localdate(timezone=JAPAN_TZ)
 
-        if plant is None or target_light_score is None:
+        if plant is None or target_light_score is None or target_light_score <= 0:
             return {
                 "status": "unconfigured",
                 "total_light": None,
@@ -63,3 +63,12 @@ class LightProgressService:
             "achievement_rate": achievement_rate,
             "progress_percent": min(achievement_rate, 100),
         }
+
+    # 初回更新と自動更新で、デバイスの現在の観測対象を使う。
+    @staticmethod
+    def get_device_progress(device):
+        plant = device.plant
+        plant_master = plant.plant_master if plant else None
+        target_light_score = plant_master.target_light_score if plant_master else None
+
+        return LightProgressService.get_progress(device, plant, target_light_score)

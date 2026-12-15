@@ -82,18 +82,7 @@ def index(request):
 
     for device in Device.objects.order_by("device_name", "pk"):
         environment = EnvironmentService.get_device_environment(device)
-        plant = device.plant
-        plant_master = plant.plant_master if plant else None
-        target_light_score = (
-            plant_master.target_light_score
-            if plant_master
-            else None
-        )
-        light_progress = LightProgressService.get_progress(
-            device,
-            plant,
-            target_light_score,
-        )
+        light_progress = LightProgressService.get_device_progress(device)
         cards.append({
             "device": device,
             **environment,
