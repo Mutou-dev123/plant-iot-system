@@ -12,6 +12,7 @@ CATEGORY_MAP = {
     "test_forms": "フォーム",
     "test_commands": "コマンド",
 }
+REPORT_WIDTH = 110
 
 
 # RichProgressDisplay：テスト結果から進捗表示を組み立てる
@@ -30,7 +31,7 @@ class RichProgressDisplay:
         total = result.total_count
         completed = result.completed
         remaining = max(total - completed, 0)
-        bar_width = 24
+        bar_width = 32
         progress_rate = completed / total if total else 0
         filled_width = int(progress_rate * bar_width)
         progress_bar = "█" * filled_width + "░" * (
@@ -64,7 +65,12 @@ class RichProgressDisplay:
             Text(f"現在: {result.current_test}"),
             Text(f"経過: {elapsed:.1f}秒  ETA: {eta_text}"),
         )
-        yield Panel(lines, title="テスト進捗")
+        panel_width = min(REPORT_WIDTH, options.max_width)
+        yield Panel(
+            lines,
+            title="テスト進捗",
+            width=panel_width,
+        )
 
 
 # RichTestResult：テスト結果・所要時間・カテゴリ別件数を記録する
@@ -263,6 +269,7 @@ class RichTestResult(unittest.TextTestResult):
         )
 
         console = Console(file=self.stream)
+        table_width = min(REPORT_WIDTH, console.width)
         console.print(
             f"\n[bold]テスト結果[/bold]  "
             f"実行 {self.completed}/{self.total_count}  "
@@ -299,7 +306,11 @@ class RichTestResult(unittest.TextTestResult):
             )
         console.print(category_table)
 
-        slow_table = Table(title="実行時間 TOP5")
+        slow_table = Table(
+            title="実行時間 TOP5",
+            width=table_width,
+            expand=True,
+        )
         slow_table.add_column("テスト")
         slow_table.add_column("時間", justify="right")
 

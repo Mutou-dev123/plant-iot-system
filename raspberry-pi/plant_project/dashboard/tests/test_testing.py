@@ -14,8 +14,10 @@ class CaptureTable:
     instances = []
 
     # 表のタイトルと行を保持する
-    def __init__(self, title):
+    def __init__(self, title, width=None, expand=False):
         self.title = title
+        self.width = width
+        self.expand = expand
         self.columns = []
         self.rows = []
         self.__class__.instances.append(self)
@@ -38,6 +40,7 @@ class CaptureConsole:
         self.file = file
         self.output = []
         self.__class__.instances.append(self)
+        self.width = 120
 
     # 出力内容を記録する
     def print(self, value):
