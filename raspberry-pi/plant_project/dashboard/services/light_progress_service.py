@@ -5,7 +5,7 @@
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from django.db.models import Sum
+from django.db.models import Sum, Count
 from django.utils import timezone
 
 from dashboard.models import SensorLog
@@ -38,7 +38,7 @@ class LightProgressService:
         )
         end_at = start_at + timedelta(days=1)
 
-        total_light = (
+        stats = (
             SensorLog.objects
             .filter(
                 device=device,
@@ -47,13 +47,17 @@ class LightProgressService:
                 measured_at__lt=end_at,
                 light__isnull=False,
             )
-            .aggregate(total=Sum("light"))["total"]
-            or 0
+            .aggregate(
+                total=Sum("light"),
+                count=Count("pk"),
+            )
         )
+        total_light = stats["total"] or 0
+        has_data = stats["count"] > 0
         achievement_rate = total_light / target_light_score * 100
 
         return {
-            "status": "measured" if total_light > 0 else "no_data",
+            "status": "measured" if has_data else "no_data",
             "total_light": total_light,
             "target_light": target_light_score,
             "achievement_rate": achievement_rate,
