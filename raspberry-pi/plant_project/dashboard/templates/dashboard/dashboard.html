@@ -152,54 +152,8 @@
                     </section>
 
                     <!-- 日照達成度ゲージ -->
-                    <section class="light-progress" aria-label="本日の光量達成度">
-                        <div class="light-progress__heading">
-                            <h2 class="light-progress__title">本日の光量</h2>
+                    {% include "dashboard/_light_progress.html" with light_progress=card.light_progress only %}
 
-                            {% if card.light_progress.status == "unconfigured" %}
-                                <span>目標未設定</span>
-                            {% else %}
-                                <span>
-                                    {{ card.light_progress.total_light|floatformat:0 }}
-                                    /
-                                    {{ card.light_progress.target_light|floatformat:0 }}
-                                </span>
-                            {% endif %}
-                        </div>
-
-                        {% if card.light_progress.status == "unconfigured" %}
-                            <p class="light-progress__message">
-                                植物の目標光量を設定してください。
-                            </p>
-                        {% else %}
-                            <div
-                                class="light-progress__track"
-                                role="progressbar"
-                                aria-label="本日の光量達成率"
-                                aria-valuemin="0"
-                                aria-valuemax="100"
-                                aria-valuenow="{{ card.light_progress.progress_percent|floatformat:0 }}"
-                            >
-                                <progress
-                                    class="light-progress__bar"
-                                    aria-label="本日の光量達成率"
-                                    max="100"
-                                    value="{{ card.light_progress.progress_percent|floatformat:0 }}"
-                                >
-                                    {{ card.light_progress.progress_percent|floatformat:0 }}%
-                                </progress>
-                            </div>
-
-                            <p class="light-progress__rate">
-                                {% if card.light_progress.status == "no_data" %}
-                                    今日のデータなし（0%）
-                                {% else %}
-                                    達成率 {{ card.light_progress.achievement_rate|floatformat:0 }}%
-                                {% endif %}
-                            </p>
-                        {% endif %}
-                    </section>
-    
                     <!-- グラフのデータはJavaScriptがdevice-idを使ってAPIから取得する -->
                     <section class="chart-container" aria-label="{{ card.device.device_name }}の環境データ">
                         <h2 class="chart-title">環境データ</h2>
