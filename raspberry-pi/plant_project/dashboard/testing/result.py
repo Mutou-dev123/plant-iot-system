@@ -103,6 +103,7 @@ class RichTestResult(unittest.TextTestResult):
             "failed": 0,
             "skipped": 0,
         }
+        self.interrupted_count = 0
 
     # テストスイート全体の計測と Live 表示を開始する
     def startTestRun(self):
@@ -132,8 +133,12 @@ class RichTestResult(unittest.TextTestResult):
     def startTest(self, test):
         self.test_started_at = time.perf_counter()
         self.current_test = test.id()
-        self.outcomes[test.id()] = "成功"
         super().startTest(test)
+
+    # 正常終了したテストを成功として記録する
+    def addSuccess(self, test):
+        self.outcomes[test.id()] = "成功"
+        super().addSuccess(test)
 
     # 失敗したテストを集計対象として記録する
     def addFailure(self, test, err):
@@ -171,7 +176,13 @@ class RichTestResult(unittest.TextTestResult):
         elapsed = time.perf_counter() - self.test_started_at
         module_name = test.__class__.__module__.rsplit(".", 1)[-1]
         category = self._get_category(module_name)
-        outcome = self.outcomes.get(test.id(), "成功")
+        outcome = self.outcomes.get(test.id())
+        if outcome is None:
+            self.interrupted_count += 1
+            self.current_test = f"中断: {test.id()}"
+            self.test_started_at = None
+            super().stopTest(test)
+            return
 
         self.durations.append((test.id(), elapsed))
         self.categories[category]["実行"] += 1
@@ -233,8 +244,9 @@ class RichTestResult(unittest.TextTestResult):
             + len(self.unexpectedSuccesses)
         )
         skipped = len(self.skipped) + len(self.expectedFailures)
+        interrupted = self.interrupted_count
         succeeded = max(self.testsRun - failed - skipped, 0)
-        denominator = self.testsRun - skipped
+        denominator = self.testsRun - skipped - interrupted
         success_rate = succeeded / denominator * 100 if denominator else 0
         elapsed = (
             time.perf_counter() - self.started_at
@@ -242,15 +254,15 @@ class RichTestResult(unittest.TextTestResult):
             else 0
         )
         average_duration = (
-            sum(duration for _, duration in self.durations) / self.testsRun
-            if self.testsRun
+            sum(duration for _, duration in self.durations) / len(self.durations)
+            if self.durations
             else 0
         )
 
         console = Console(file=self.stream)
         console.print(
             f"\n[bold]テスト結果[/bold]  "
-            f"実行 {self.testsRun}/{self.total_count}  "
+            f"実行 {self.completed}/{self.total_count}  "
             f"成功 {succeeded} 失敗 {failed} スキップ {skipped}"
         )
         console.print(
