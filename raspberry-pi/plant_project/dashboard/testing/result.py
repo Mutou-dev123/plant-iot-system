@@ -245,7 +245,10 @@ class RichTestResult(unittest.TextTestResult):
         )
         skipped = len(self.skipped) + len(self.expectedFailures)
         interrupted = self.interrupted_count
-        succeeded = max(self.testsRun - failed - skipped, 0)
+        succeeded = max(
+            self.testsRun - failed - skipped - interrupted, 
+            0,
+        )
         denominator = self.testsRun - skipped - interrupted
         success_rate = succeeded / denominator * 100 if denominator else 0
         elapsed = (

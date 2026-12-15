@@ -93,6 +93,7 @@ class RichTestResultTests(unittest.TestCase):
             self.result.startTestRun()
 
         self.result.startTest(success_test)
+        self.result.addSuccess(success_test)
         self.result.stopTest(success_test)
 
         self.result.startTest(failure_test)
