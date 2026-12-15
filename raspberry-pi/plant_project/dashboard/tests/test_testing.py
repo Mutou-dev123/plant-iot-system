@@ -119,6 +119,35 @@ class RichTestResultTests(unittest.TestCase):
             1,
         )
 
+    # KeyboardInterrupt で結果未登録のテストを成功扱いしない
+    def test_keyboard_interrupt_is_not_counted_as_success(self):
+        # InterruptedSampleCase：割り込み時の結果登録を確認するテストケース
+        class InterruptedSampleCase(unittest.TestCase):
+            # 成功結果を記録する前に割り込みを発生させる
+            def test_interrupted(self):
+                raise KeyboardInterrupt
+
+        self.result.total_count = 1
+        test = InterruptedSampleCase("test_interrupted")
+
+        with self.assertRaises(KeyboardInterrupt):
+            test.run(self.result)
+
+        self.assertEqual(self.result.testsRun, 1)
+        self.assertEqual(self.result.completed, 0)
+        self.assertEqual(self.result.interrupted_count, 1)
+        self.assertEqual(self.result.progress_counts["success"], 0)
+
+        self.result._render_report(CaptureConsole, CaptureTable)
+
+        console = CaptureConsole.instances[-1]
+        self.assertIn("実行 0/1", console.output[0])
+        self.assertIn("成功 0", console.output[0])
+        self.assertEqual(
+            console.output[2],
+            "[bold yellow]中断・途中終了[/bold yellow]",
+        )
+
     # スキップを除いた実行数を成功率の分母にする
     def test_report_uses_non_skipped_tests_as_success_rate_denominator(self):
         self.result.testsRun = 3
