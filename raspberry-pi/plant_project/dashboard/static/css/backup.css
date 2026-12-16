@@ -1,0 +1,14 @@
+.backup-usb-ports {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    max-width: 22rem;
+    margin: 0.75rem 0;
+}
+
+.backup-usb-ports > div {
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    padding: 0.65rem;
+    text-align: center;
+}
