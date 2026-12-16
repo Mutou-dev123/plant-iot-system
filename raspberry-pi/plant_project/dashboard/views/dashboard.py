@@ -7,6 +7,7 @@ from django.shortcuts import render
 
 from dashboard.models import Device
 from dashboard.services.environment_service import EnvironmentService
+from dashboard.services.light_progress_service import LightProgressService
 
 
 # ==========================================
@@ -81,9 +82,11 @@ def index(request):
 
     for device in Device.objects.order_by("device_name", "pk"):
         environment = EnvironmentService.get_device_environment(device)
+        light_progress = LightProgressService.get_device_progress(device)
         cards.append({
             "device": device,
             **environment,
+            "light_progress": light_progress,
         })
 
     return render(

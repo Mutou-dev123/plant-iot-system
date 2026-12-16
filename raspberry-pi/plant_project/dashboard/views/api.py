@@ -13,9 +13,11 @@ from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.utils import timezone
+from django.template.loader import render_to_string
 
 from dashboard.services.sensor_service import SensorService
 from dashboard.services.environment_service import EnvironmentService
+from dashboard.services.light_progress_service import LightProgressService
 
 from dashboard.models import Device, SensorLog
 
@@ -207,12 +209,18 @@ def device_environment(request):
         )
 
     environment = EnvironmentService.get_device_environment(device)
+    light_progress = LightProgressService.get_device_progress(device)
+    light_progress_html = render_to_string(
+        "dashboard/_light_progress.html",
+        {"light_progress": light_progress},
+    )
 
     return JsonResponse({
         "environment_statuses": environment["environment_statuses"],
         "alerts": environment["alerts"],
         "has_alerts": environment["has_alerts"],
         "alert": environment["alert"],
+        "light_progress_html": light_progress_html,
     })
 
 

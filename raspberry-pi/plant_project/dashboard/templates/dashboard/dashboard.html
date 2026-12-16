@@ -150,7 +150,10 @@
                             </div>
                         {% endif %}
                     </section>
-    
+
+                    <!-- 日照達成度ゲージ -->
+                    {% include "dashboard/_light_progress.html" with light_progress=card.light_progress only %}
+
                     <!-- グラフのデータはJavaScriptがdevice-idを使ってAPIから取得する -->
                     <section class="chart-container" aria-label="{{ card.device.device_name }}の環境データ">
                         <h2 class="chart-title">環境データ</h2>

@@ -390,6 +390,12 @@
         }
 
         updateEnvironmentPanel(card, data);
+
+        // 表示中のカードに、サーバが描画した当日のゲージを反映する。
+        const lightProgress = card.querySelector(".light-progress");
+        if (lightProgress && typeof data.light_progress_html === "string") {
+            lightProgress.outerHTML = data.light_progress_html;
+        }
     }
 
     deviceSwitcher?.addEventListener("pointerdown", (event) => {

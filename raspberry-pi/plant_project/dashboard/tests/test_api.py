@@ -224,8 +224,15 @@ class DeviceEnvironmentAPITests(TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
+
+        payload = response.json()
+
+        # ゲージのHTMLは表示文言で確認し、既存の環境情報は辞書で比較する。
+        light_progress_html = payload.pop("light_progress_html")
+        self.assertIn("目標未設定", light_progress_html)
+
         self.assertEqual(
-            response.json(),
+            payload,
             {
                 "environment_statuses": [],
                 "alerts": [],

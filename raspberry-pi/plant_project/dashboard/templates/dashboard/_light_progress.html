@@ -1,0 +1,36 @@
+{% load l10n %}
+
+<!-- 日照達成度ゲージ -->
+<section class="light-progress" aria-label="本日の光量達成度">
+    <div class="light-progress__heading">
+        <h2 class="light-progress__title">本日の光量</h2>
+        {% if light_progress.status == "unconfigured" %}
+            <span>目標未設定</span>
+        {% else %}
+            <span>
+                {{ light_progress.total_light|floatformat:0 }}
+                /
+                {{ light_progress.target_light|floatformat:0 }}
+            </span>
+        {% endif %}
+    </div>
+
+    {% if light_progress.status == "unconfigured" %}
+        <p class="light-progress__message">植物の目標光量を設定してください。</p>
+    {% else %}
+        <progress
+            class="light-progress__bar"
+            aria-label="本日の光量達成率"
+            max="100"
+            value="{{ light_progress.progress_percent|unlocalize }}"
+        ></progress>
+
+        <p class="light-progress__rate">
+            {% if light_progress.status == "no_data" %}
+                今日のデータなし（0%）
+            {% else %}
+                達成率 {{ light_progress.achievement_rate|floatformat:0 }}%
+            {% endif %}
+        </p>
+    {% endif %}
+</section>
