@@ -109,3 +109,57 @@ def get_operation_result(operation):
         label = "失敗"
 
     return BackOperationResult(label, finished_at)
+
+
+USB_DEVICES = Path("/sys/bus/usb/devices")
+BLOCK_DEVICES = Path("/sys/class/block")
+USB_PORT_LAYOUT = (
+    ("1f00200000.usb", 1),
+    ("1f00200000.usb", 2),
+    ("1f00300000.usb", 1),
+    ("1f00300000.usb", 2),
+)
+
+
+# 同じ差込口の USB 2.0 と USB 3.0 をまとめて状態を取得する。
+def get_usb_port_statuses():
+    connected = {}
+    for hub in USB_DEVICES.glob("usb[0-9]*"):
+        controller = hub.resolve().parents[1].name
+        bus_number = hub.name.removeprefix("usb")
+        for port_number in (1, 2):
+            device = USB_DEVICES / f"{bus_number}-{port_number}"
+            if device.exists():
+                key = (controller, port_number)
+                connected.setdefault(key, []).append(device.resolve())
+
+    mounted_devices = []
+    if connected:
+        result = subprocess.run(
+            ["/usr/bin/lsblk", "--json", "--list", "--output", "KNAME,MOUNTPOINTS"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        for block in json.loads(result.stdout)["blockdevices"]:
+            if any(path and path.startswith("/") for path in block["mountpoints"]):
+                mounted_devices.append(
+                    (BLOCK_DEVICES / block["kname"]).resolve(strict=True)
+                )
+
+    statuses = []
+    for port in USB_PORT_LAYOUT:
+        devices = connected.get(port, [])
+        if any(
+            path.is_relative_to(device)
+            for device in devices
+            for path in mounted_devices
+        ):
+            statuses.append("マウント済み")
+        elif devices:
+            statuses.append("接続済")
+        else:
+            statuses.append("未接続")
+
+    return statuses
