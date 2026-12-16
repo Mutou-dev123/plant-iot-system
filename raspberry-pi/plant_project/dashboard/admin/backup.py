@@ -1,12 +1,18 @@
 import subprocess
 
+from django.http import JsonResponse
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
 from django.views.decorators.http import require_POST, require_safe
+from django.template.defaultfilters import filesizeformat
 
-from ..services.backup_service import get_operation_result, get_usb_status
+from ..services.backup_service import (
+    get_operation_result,
+    get_usb_port_statuses,
+    get_usb_status,
+)
 
 
 # スーパーユーザに向けにバックアップ管理画面を表示する。
@@ -64,3 +70,27 @@ def backup_run(request):
 @require_POST
 def backup_unmount(request):
     return _start_backup_service(request, "obserleaf-backup-unmount.service")
+
+
+# 管理画面を開いたまま USB の状態を確認できるようにする。
+@require_safe
+def backup_status(request):
+    if not request.user.is_superuser:
+        raise PermissionDenied
+
+    try:
+        ports = get_usb_port_statuses()
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
+        return JsonResponse({"error": "USB の状態を取得できません"}, status=503)
+
+    usb_status = get_usb_status()
+    free_space = (
+        filesizeformat(usb_status.free_bytes)
+        if usb_status.free_bytes is not None
+        else None
+    )
+    return JsonResponse({
+        "ports": ports,
+        "label": usb_status.label,
+        "free_space": free_space,
+    })
