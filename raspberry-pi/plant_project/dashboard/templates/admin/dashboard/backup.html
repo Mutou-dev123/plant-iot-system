@@ -4,11 +4,26 @@
 
 {% block content %}
 
-    <p>USB の状態：{{ usb_status.label }}</p>
+    <p>USB の状態：<span id="backup-usb-status">{{ usb_status.label }}</span></p>
 
-    {% if usb_status.free_bytes != None %}
-        <p>空き容量：{{ usb_status.free_bytes|filesizeformat }}</p>
-    {% endif %}
+    <div id="backup-usb-ports"
+        class="backup-usb-ports"
+        data-status-url="{% url 'admin_backup_status' %}"
+        aria-label="USB ポートの状態"
+        aria-live="polite">
+        <div data-usb-port>確認中</div>
+        <div data-usb-port>確認中</div>
+        <div data-usb-port>確認中</div>
+        <div data-usb-port>確認中</div>
+    </div>
+
+    <p id="backup-usb-free-row"{% if usb_status.free_bytes == None %} hidden{% endif %}>
+        空き容量：<span id="backup-usb-free">
+            {% if usb_status.free_bytes != None %}{{ usb_status.free_bytes|filesizeformat }}{% endif %}
+        </span>
+    </p>
+    <p id="backup-usb-update-error" role="status" hidden>USB の状態を更新できません。</p>
+    <script src="{% static 'js/backup-status.js' %}" defer></script>
 
     <form method="post" action="{% url 'admin_backup_run' %}">
         {% csrf_token %}
