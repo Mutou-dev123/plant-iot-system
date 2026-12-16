@@ -18,7 +18,12 @@ from django.contrib import admin
 from django.contrib.auth import views as auth_views
 from django.urls import path, include
 
-from dashboard.admin.backup import backup_page, backup_run, backup_unmount
+from dashboard.admin.backup import (
+    backup_page,
+    backup_run,
+    backup_unmount, 
+    backup_status,
+)
 
 urlpatterns = [
     path('admin/backup/', admin.site.admin_view(backup_page), name="admin_backup"),
@@ -31,6 +36,11 @@ urlpatterns = [
         'admin/backup/unmount/',
         admin.site.admin_view(backup_unmount),
         name="admin_backup_unmount",
+    ),
+    path(
+        'admin/backup/status',
+        admin.site.admin_view(backup_status),
+        name="admin_backup_status",
     ),
     path('admin/', admin.site.urls),
     path(
